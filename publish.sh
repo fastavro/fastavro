@@ -47,7 +47,9 @@ for os in $OSes; do
 done
 
 # Free-threaded builds
-OSes="macosx_10_13_universal2
+OSes="win_amd64
+win_arm64
+macosx_10_13_universal2
 manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64
 manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64
 musllinux_1_2_x86_64

@@ -19,7 +19,7 @@ jobs:
           - windows-latest
           - windows-11-arm
         py:
-          # - "3.14t"
+          - "3.14t"
           - "3.15"
           - 3.14
           - 3.13
@@ -39,15 +39,15 @@ jobs:
       - name: Install Testing Dependencies
         if: ${{ ! endsWith(matrix.py, 't') }}
         run: pip install -r developer_requirements.txt
-      # - name: Install Testing Dependencies
-      #   if: ${{ endsWith(matrix.py, 't') }}
-      #   run: pip install -r freethreading_developer_requirements.txt
+      - name: Install Testing Dependencies
+        if: ${{ endsWith(matrix.py, 't') }}
+        run: pip install -r freethreading_developer_requirements.txt
       - name: Run Tests
         if: ${{ ! endsWith(matrix.py, 't') }}
         run: set SKIP_BLACK=1 && ./run-tests.cmd
-      # - name: Run Tests
-      #   if: ${{ endsWith(matrix.py, 't') }}
-      #   run: set SKIP_BLACK=1 && ./freethreading-run-tests.cmd
+      - name: Run Tests
+        if: ${{ endsWith(matrix.py, 't') }}
+        run: set SKIP_BLACK=1 && ./freethreading-run-tests.cmd
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7.1.1
         with:
