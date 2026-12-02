@@ -1,3 +1,20 @@
+2026-12-02 version 1.14.0
+* Trailing byes in deflate (zlib) encoded blocks (@pgold)
+* Count scale digits in the decimal precision check (@Shaisolaris)
+* Fix JSON writing of empty records (@xiehuanyi)
+* Use JSON strings for non-finite float and double values (@xiehuanyi)
+* Reject truncated primitive fields in the Cython reader (@xiehuanyi)
+* Validate fixed byte lengths when reading Avro JSON (@xiehuanyi)
+* Accept empty string keys when writing Avro JSON maps (@xiehuanyi)
+* Write negative zero decimals as zero for fixed decimal fields (@0z5a)
+* validation: support field aliases in record validation (@Ankita-Advitot)
+* allow the -type union hint under strict writer options (@chiruu12)
+* Convert bytes/fixed field defaults to bytes during schema resolution (@apoorvdarshan)
+* add support for logicalType 'duration' (@davidkleiven)
+* add cython hint to declare free threading (@scottbelden)
+* Convert float/double field defaults to float during schema resolution (@youdie006)
+* enable Windows 3.14t free-threaded tests and wheels (@dianatofficial)
+
 2026-10-07 version 1.13.1
 * Match reader named schema reference with inline writer schema (@AnkitaAdvitot)
 
