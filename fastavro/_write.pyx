@@ -10,6 +10,7 @@
 from cpython cimport array
 import array
 import json
+import numbers
 from binascii import crc32
 from os import urandom
 import bz2
@@ -254,6 +255,9 @@ cdef write_union(bytearray fo, datum, schema, dict named_schemas, fname, dict op
     cdef int32 fields
     cdef str extracted_type
     cdef str schema_name
+    cdef bint is_integral
+    cdef bint matched_float
+    cdef bint matched_double
     best_match_index = -1
     if isinstance(datum, tuple) and not options.get("disable_tuple_notation"):
         (name, datum) = datum
@@ -277,28 +281,49 @@ cdef write_union(bytearray fo, datum, schema, dict named_schemas, fname, dict op
         index = best_match_index
     else:
         pytype = type(datum)
+        is_integral = (pytype is int) or (
+            isinstance(datum, numbers.Integral) and not isinstance(datum, bool)
+        )
         most_fields = -1
 
         # All of Python's floating point values are doubles, so to
         # avoid loss of precision, we should always prefer 'double'
         # if we are forced to choose between float and double.
         #
-        # If 'double' comes before 'float' in the union, then we'll immediately
-        # choose it, and don't need to worry. But if 'float' comes before
-        # 'double', we don't want to pick it.
-        #
-        # So, if we ever see 'float', we skim through the rest of the options,
-        # just to see if 'double' is a possibility, because we'd prefer it.
-        could_be_float = False
+        # Similarly, for untagged integral values, prefer an in-range plain
+        # 'int'/'long' branch over lossy 'float'/'double' numeric promotion,
+        # falling back to 'double' (or 'float') only if no integer branch fits.
+        matched_float = False
+        matched_double = False
         for index, candidate in enumerate(schema):
 
-            if could_be_float:
-                if extract_record_type(candidate) == "double":
+            if matched_float or matched_double:
+                candidate_type = extract_record_type(candidate)
+                if (
+                    is_integral
+                    and candidate_type in ("int", "long")
+                    and not extract_logical_type(candidate)
+                ):
+                    if _validate(
+                        datum,
+                        candidate,
+                        named_schemas,
+                        field="",
+                        raise_errors=False,
+                        options=options,
+                    ):
+                        best_match_index = index
+                        break
+                elif (
+                    matched_float
+                    and not matched_double
+                    and candidate_type == "double"
+                ):
                     best_match_index = index
-                    break
-                else:
-                    # Nothing except "double" is even worth considering.
-                    continue
+                    matched_double = True
+                    if not is_integral:
+                        break
+                continue
 
             if _validate(
                 datum,
@@ -332,9 +357,14 @@ cdef write_union(bytearray fo, datum, schema, dict named_schemas, fname, dict op
                         most_fields = fields
                 elif record_type == "float":
                     best_match_index = index
-                    # Continue in the loop, because it's possible that there's
-                    # another candidate which has record type 'double'
-                    could_be_float = True
+                    # Continue in the loop in case a later 'double' (or exact
+                    # 'int'/'long' for integral values) avoids precision loss.
+                    matched_float = True
+                elif record_type == "double" and is_integral:
+                    best_match_index = index
+                    # Continue in case a later in-range 'int'/'long' avoids
+                    # float64 rounding of exact 64-bit integers.
+                    matched_double = True
                 else:
                     best_match_index = index
                     break
