@@ -3069,6 +3069,114 @@ def test_union_of_float_and_no_double():
     assert records == roundtrip(parsed_schema, records)
 
 
+@pytest.mark.parametrize(
+    "schema,value,expected_type,expected_value",
+    [
+        (["double", "long"], (1 << 53) + 1, int, (1 << 53) + 1),
+        (["double", "long"], -(1 << 53) - 1, int, -(1 << 53) - 1),
+        (["null", "double", "long"], (1 << 53) + 1, int, (1 << 53) + 1),
+        (["float", "long"], (1 << 24) + 1, int, (1 << 24) + 1),
+        (["float", "int"], (1 << 24) + 1, int, (1 << 24) + 1),
+        (["double", "int"], 42, int, 42),
+        (["double", "long"], 42, int, 42),
+        (["float", "int", "long"], 1 << 31, int, 1 << 31),
+        # Out-of-range for int32 falls back to double rather than failing
+        (["double", "int"], 1 << 32, float, float(1 << 32)),
+        # Out-of-range for int64 falls back to double (not float)
+        (["float", "double", "int", "long"], 1 << 64, float, float(1 << 64)),
+        # Never downgrade already-matched double to float
+        (["double", "float", "int"], 1 << 32, float, float(1 << 32)),
+        # Float inputs keep double preference (even if double carries a logicalType)
+        (["float", "long", "double"], 1e200, float, 1e200),
+        (["float", {"type": "double", "logicalType": "x.custom"}], 0.1, float, 0.1),
+        (["double", "long"], 1.5, float, 1.5),
+        # Booleans must never be treated as integers
+        (["double", "long", "boolean"], True, bool, True),
+        (["boolean", "double", "long"], False, bool, False),
+        # Do not jump past double into a date/timestamp logical type for raw int
+        (["double", {"type": "int", "logicalType": "date"}], 42, float, 42.0),
+        (
+            ["double", {"type": "long", "logicalType": "timestamp-millis"}],
+            42,
+            float,
+            42.0,
+        ),
+    ],
+)
+def test_union_prefers_exact_integer_over_lossy_float_or_double(
+    schema, value, expected_type, expected_value
+):
+    """https://github.com/fastavro/fastavro/issues/924"""
+    from fastavro import _write_py
+
+    parsed_schema = fastavro.parse_schema(schema)
+
+    # 1. Default (Cython when built) binary roundtrip
+    buf = BytesIO()
+    fastavro.schemaless_writer(buf, parsed_schema, value)
+    buf.seek(0)
+    decoded = fastavro.schemaless_reader(buf, parsed_schema)
+    assert type(decoded) is expected_type
+    assert decoded == expected_value
+
+    # 2. Pure-Python binary writer roundtrip
+    buf_py = BytesIO()
+    _write_py.schemaless_writer(buf_py, parsed_schema, value)
+    buf_py.seek(0)
+    decoded_py = fastavro.schemaless_reader(buf_py, parsed_schema)
+    assert type(decoded_py) is expected_type
+    assert decoded_py == expected_value
+
+
+def test_union_int_precision_explicit_tuple_and_json():
+    """https://github.com/fastavro/fastavro/issues/924"""
+    from io import StringIO
+    import json as stdjson
+
+    schema = fastavro.parse_schema(
+        {
+            "type": "record",
+            "name": "UnionIntPrecision",
+            "fields": [{"name": "v", "type": ["double", "long"]}],
+        }
+    )
+    exact_i64 = (1 << 53) + 1
+
+    # Explicit tuple notation still selects the requested floating branch
+    buf = BytesIO()
+    fastavro.schemaless_writer(buf, schema, {"v": ("double", 42)})
+    buf.seek(0)
+    decoded = fastavro.schemaless_reader(buf, schema)
+    assert type(decoded["v"]) is float
+    assert decoded["v"] == 42.0
+
+    # json_writer encodes using the exact "long" branch
+    jbuf = StringIO()
+    fastavro.json_writer(jbuf, schema, [{"v": exact_i64}])
+    assert stdjson.loads(jbuf.getvalue()) == {"v": {"long": exact_i64}}
+
+
+def test_union_int_precision_numpy_integral():
+    """https://github.com/fastavro/fastavro/issues/924"""
+    np = pytest.importorskip("numpy")
+
+    schema = fastavro.parse_schema(
+        {
+            "type": "record",
+            "name": "UnionIntPrecisionNumpy",
+            "fields": [{"name": "v", "type": ["double", "long"]}],
+        }
+    )
+    exact_i64 = (1 << 53) + 1
+
+    buf_np = BytesIO()
+    fastavro.schemaless_writer(buf_np, schema, {"v": np.int64(exact_i64)})
+    buf_np.seek(0)
+    decoded_np = fastavro.schemaless_reader(buf_np, schema)
+    assert type(decoded_np["v"]) is int
+    assert decoded_np["v"] == exact_i64
+
+
 def test_error_if_trying_to_write_the_wrong_number_of_bytes():
     """https://github.com/fastavro/fastavro/issues/522"""
     schema = {"type": "fixed", "size": 2, "name": "fixed"}
