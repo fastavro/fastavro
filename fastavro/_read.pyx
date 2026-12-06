@@ -545,6 +545,22 @@ cpdef skip_map(fo, writer_schema, named_schemas):
         block_count = read_long(fo)
 
 
+def _union_branch_name(idx_schema, idx_reader_schema, named_schemas):
+    """Return the name of the named type that was selected from a union.
+
+    The writer and the reader may each spell that branch either as a full
+    definition or as a reference to a type defined elsewhere in the schema,
+    and the two don't have to agree, so resolve whichever one is used.
+    """
+    if idx_reader_schema:
+        schema, side = idx_reader_schema, "reader"
+    else:
+        schema, side = idx_schema, "writer"
+    if isinstance(schema, dict):
+        return schema["name"]
+    return named_schemas[side][schema]["name"]
+
+
 cpdef read_union(
     fo,
     writer_schema,
@@ -603,32 +619,20 @@ cpdef read_union(
     if return_named_type_override and is_single_name_union(writer_schema):
         return result
     elif return_named_type and extract_record_type(idx_schema) in NAMED_TYPES:
-        schema_name = (
-            idx_reader_schema["name"] if idx_reader_schema else idx_schema["name"]
-        )
+        schema_name = _union_branch_name(idx_schema, idx_reader_schema, named_schemas)
         return (schema_name, result)
     elif return_named_type and extract_record_type(idx_schema) not in AVRO_TYPES:
         # idx_schema is a named type
-        schema_name = (
-            named_schemas["reader"][idx_reader_schema]["name"]
-            if idx_reader_schema
-            else named_schemas["writer"][idx_schema]["name"]
-        )
+        schema_name = _union_branch_name(idx_schema, idx_reader_schema, named_schemas)
         return (schema_name, result)
     elif return_record_name_override and is_single_record_union(writer_schema):
         return result
     elif return_record_name and extract_record_type(idx_schema) == "record":
-        schema_name = (
-            idx_reader_schema["name"] if idx_reader_schema else idx_schema["name"]
-        )
+        schema_name = _union_branch_name(idx_schema, idx_reader_schema, named_schemas)
         return (schema_name, result)
     elif return_record_name and extract_record_type(idx_schema) not in AVRO_TYPES:
         # idx_schema is a named type
-        schema_name = (
-            named_schemas["reader"][idx_reader_schema]["name"]
-            if idx_reader_schema
-            else named_schemas["writer"][idx_schema]["name"]
-        )
+        schema_name = _union_branch_name(idx_schema, idx_reader_schema, named_schemas)
         return (schema_name, result)
     else:
         return result
