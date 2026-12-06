@@ -875,6 +875,74 @@ def test_named_type_inline_writer_named_reference_reader():
         assert decoded == record
 
 
+@pytest.mark.parametrize(
+    "reader", [fastavro.schemaless_reader, _read_py.schemaless_reader]
+)
+@pytest.mark.parametrize(
+    "named_type,option",
+    [
+        (
+            {
+                "type": "record",
+                "name": "Part",
+                "fields": [{"name": "x", "type": "int"}],
+            },
+            "return_record_name",
+        ),
+        (
+            {
+                "type": "record",
+                "name": "Part",
+                "fields": [{"name": "x", "type": "int"}],
+            },
+            "return_named_type",
+        ),
+        (
+            {"type": "enum", "name": "Part", "symbols": ["A", "B"]},
+            "return_named_type",
+        ),
+        (
+            {"type": "fixed", "name": "Part", "size": 2},
+            "return_named_type",
+        ),
+    ],
+)
+def test_union_name_when_named_type_definition_moves_between_fields(
+    reader, named_type, option
+):
+    """https://github.com/fastavro/fastavro/issues/921"""
+    writer_schema = {
+        "type": "record",
+        "name": "Root",
+        "fields": [
+            {"name": "first", "type": ["null", named_type]},
+            {"name": "second", "type": ["null", "Part"]},
+        ],
+    }
+    # Same fields, but the reader defines Part in the other field
+    reader_schema = {
+        "type": "record",
+        "name": "Root",
+        "fields": [
+            {"name": "second", "type": ["null", named_type]},
+            {"name": "first", "type": ["null", "Part"]},
+        ],
+    }
+    values = {
+        "record": ({"x": 3}, {"x": 4}),
+        "enum": ("A", "B"),
+        "fixed": (b"ab", b"cd"),
+    }[named_type["type"]]
+
+    bio = BytesIO()
+    fastavro.schemaless_writer(
+        bio, writer_schema, {"first": values[0], "second": values[1]}
+    )
+    bio.seek(0)
+    decoded = reader(bio, writer_schema, reader_schema, **{option: True})
+    assert decoded == {"first": ("Part", values[0]), "second": ("Part", values[1])}
+
+
 def test_evolution_bytes_and_fixed_defaults_are_bytes():
     """When schema resolution fills in a default for a ``bytes`` or ``fixed``
     field, the value should be encoded to ``bytes`` (ISO-8859-1) rather than
