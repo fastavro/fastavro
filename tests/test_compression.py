@@ -395,8 +395,7 @@ def test_deflate_no_trailing_bytes(compression_level):
     assert decompressor.eof is True
 
     if compression_level is not None:
-        compressobj = zlib.compressobj(compression_level, zlib.DEFLATED, -15)
-        expected = compressobj.compress(decompressed) + compressobj.flush()
+        expected = zlib.compress(decompressed, compression_level)[2:-4]
         assert raw_block == expected
 
     file.seek(0)
