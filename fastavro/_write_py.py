@@ -22,7 +22,7 @@ from .validation import _validate
 from .read import HEADER_SCHEMA, SYNC_SIZE, MAGIC, reader
 from .logical_writers import LOGICAL_WRITERS
 from .schema import extract_record_type, extract_logical_type, parse_schema
-from ._write_common import _is_appendable
+from ._write_common import _default_value, _is_appendable
 from .types import Schema, NamedSchemas
 
 
@@ -249,19 +249,26 @@ def write_record(encoder, datum, schema, named_schemas, fname, options):
     for field in schema["fields"]:
         name = field["name"]
         field_type = field["type"]
-        if name not in datum:
+        if name in datum:
+            datum_value = datum[name]
+            if field_type == "float" or field_type == "double":
+                # Handle float values like "NaN"
+                datum_value = float(datum_value)
+        else:
             if options.get("strict") or (
                 options.get("strict_allow_default") and "default" not in field
             ):
                 raise ValueError(
                     f"Field {name} is specified in the schema but missing from the record"
                 )
-            elif "default" not in field and "null" not in field_type:
+            elif "default" in field:
+                datum_value = _default_value(
+                    field_type, field["default"], named_schemas
+                )
+            elif "null" in field_type:
+                datum_value = None
+            else:
                 raise ValueError(f"no value and no default for {name}")
-        datum_value = datum.get(name, field.get("default"))
-        if field_type == "float" or field_type == "double":
-            # Handle float values like "NaN"
-            datum_value = float(datum_value)
         write_data(
             encoder,
             datum_value,

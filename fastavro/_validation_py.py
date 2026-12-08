@@ -5,6 +5,7 @@ from typing import Any, Iterable
 
 from .const import INT_MAX_VALUE, INT_MIN_VALUE, LONG_MAX_VALUE, LONG_MIN_VALUE
 from ._validate_common import ValidationError, ValidationErrorData
+from ._write_common import _default_value
 from .schema import extract_record_type, extract_logical_type, schema_name, parse_schema
 from .logical_writers import LOGICAL_WRITERS
 from ._schema_common import UnknownType
@@ -130,13 +131,15 @@ def _validate_map(datum, schema, named_schemas, parent_ns, raise_errors, options
     )
 
 
-def _get_field_value(datum, field):
+def _get_field_value(datum, field, named_schemas):
     if field["name"] in datum:
         return datum[field["name"]]
     for alias in field.get("aliases", []):
         if alias in datum:
             return datum[alias]
-    return field.get("default", NoValue)
+    if "default" in field:
+        return _default_value(field["type"], field["default"], named_schemas)
+    return NoValue
 
 
 def _validate_record(datum, schema, named_schemas, parent_ns, raise_errors, options):
@@ -150,7 +153,7 @@ def _validate_record(datum, schema, named_schemas, parent_ns, raise_errors, opti
         and not ("-type" in datum and datum["-type"] != fullname)
         and all(
             _validate(
-                datum=_get_field_value(datum, f),
+                datum=_get_field_value(datum, f, named_schemas),
                 schema=f["type"],
                 named_schemas=named_schemas,
                 field=f"{fullname}.{f['name']}",
