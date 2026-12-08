@@ -25,14 +25,10 @@ def _default_value(schema, default, named_schemas):
     record_type = extract_record_type(schema)
 
     if record_type in ("bytes", "fixed"):
-        if isinstance(default, str):
-            return default.encode("iso-8859-1")
-        return default
+        return default.encode("iso-8859-1") if isinstance(default, str) else default
     elif record_type in ("float", "double"):
         # Handle float values like "NaN"
-        if default is not None:
-            return float(default)
-        return default
+        return float(default) if default is not None else default
     elif record_type == "array" and isinstance(default, list):
         return [
             _default_value(schema["items"], item, named_schemas) for item in default

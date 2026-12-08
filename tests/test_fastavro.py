@@ -370,7 +370,10 @@ def test_bytes_and_fixed_default_values():
                 "type": {
                     "type": "record",
                     "name": "NestedBytes",
-                    "fields": [{"name": "b", "type": "bytes", "default": "\x05"}],
+                    "fields": [
+                        {"name": "b", "type": "bytes", "default": "\x05"},
+                        {"name": "c", "type": "bytes", "default": "\x07"},
+                    ],
                 },
                 "default": {"b": "\x06"},
             },
@@ -396,7 +399,7 @@ def test_bytes_and_fixed_default_values():
             "union_bytes": b"\x01\x02",
             "bytes_array": [b"\x0a", b"\xff"],
             "bytes_map": {"k": b"\xfe"},
-            "nested": {"b": b"\x06"},
+            "nested": {"b": b"\x06", "c": b"\x07"},
         },
         {
             "id": 2,
@@ -407,7 +410,7 @@ def test_bytes_and_fixed_default_values():
             "union_bytes": b"\x01\x02",
             "bytes_array": [b"\x0a", b"\xff"],
             "bytes_map": {"k": b"\xfe"},
-            "nested": {"b": b"\x06"},
+            "nested": {"b": b"\x06", "c": b"\x07"},
         },
     ]
     assert read_back == expected
