@@ -24,6 +24,44 @@ def roundtrip(schema, records, *, reader_schema=None, writer_kwargs={}):
     return new_records
 
 
+def test_json_reader_can_preserve_named_union_branches():
+    fields = [{"name": "id", "type": "int"}]
+    branches = [
+        "null",
+        {"type": "record", "name": "Fax", "fields": fields},
+        {"type": "record", "name": "Sms", "fields": fields},
+        {"type": "enum", "name": "Kind", "symbols": ["WORK"]},
+        {"type": "fixed", "name": "Code", "size": 1},
+    ]
+    schema = {
+        "type": "record",
+        "name": "example.Message",
+        "fields": [{"name": "contact", "type": branches}],
+    }
+    encoded = [
+        {"contact": {"example.Sms": {"id": 1}}},
+        {"contact": {"example.Fax": {"id": 1}}},
+        {"contact": {"example.Kind": "WORK"}},
+        {"contact": {"example.Code": "A"}},
+        {"contact": None},
+    ]
+    text = "\n".join(json.dumps(item) for item in encoded)
+    plain = list(json_reader(StringIO(text), schema))
+    assert plain[0] == plain[1] == {"contact": {"id": 1}}
+
+    records = list(json_reader(StringIO(text), schema, return_named_type=True))
+    assert [record["contact"] for record in records] == [
+        ("example.Sms", {"id": 1}),
+        ("example.Fax", {"id": 1}),
+        ("example.Kind", "WORK"),
+        ("example.Code", b"A"),
+        None,
+    ]
+    output = StringIO()
+    json_writer(output, schema, records)
+    assert [json.loads(line) for line in output.getvalue().splitlines()] == encoded
+
+
 @pytest.mark.parametrize("avro_type", ["float", "double"])
 @pytest.mark.parametrize(
     "value, encoded",

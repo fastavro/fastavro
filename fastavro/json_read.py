@@ -12,6 +12,7 @@ def json_reader(
     reader_schema: Optional[Schema] = None,
     *,
     decoder=AvroJSONDecoder,
+    return_named_type: bool = False,
 ) -> reader:
     """Iterator over records in an avro json file.
 
@@ -27,6 +28,9 @@ def json_reader(
     decoder
         By default the standard AvroJSONDecoder will be used, but a custom one
         could be passed here
+    return_named_type
+        Return a (name, value) tuple for record, enum, or fixed union branches.
+        This preserves the selected branch when writing the value back to JSON.
 
 
     Example::
@@ -50,7 +54,7 @@ def json_reader(
             for record in avro_reader:
                 print(record)
     """
-    reader_instance = reader(decoder(fo), schema)
+    reader_instance = reader(decoder(fo), schema, return_named_type=return_named_type)
     if reader_schema:
         reader_instance.reader_schema = parse_schema(
             reader_schema, reader_instance._named_schemas["reader"], _write_hint=False
