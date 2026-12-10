@@ -665,3 +665,34 @@ def test_validate_field_aliases():
     # Incorrect type on alias field raises ValidationError
     with pytest.raises(ValidationError):
         validate({"test": "not a double", "status": "ok"}, parsed_schema)
+
+
+@pytest.mark.parametrize(
+    "branch_schema,datum",
+    [
+        ({"type": "enum", "name": "my_enum", "symbols": ["A", "B"]}, ("my_enum", "A")),
+        ({"type": "fixed", "name": "my_fixed", "size": 2}, ("my_fixed", b"ab")),
+        ({"type": "array", "items": "int"}, ("array", [1, 2])),
+        ({"type": "map", "values": "int"}, ("map", {"a": 1})),
+        (
+            {"type": "long", "logicalType": "timestamp-millis"},
+            ("long", datetime(2020, 1, 1)),
+        ),
+    ],
+)
+def test_validate_union_tuple_notation_non_record_types(branch_schema, datum):
+    """The tuple notation accepted by the writer for every named and
+    non-named type in a union must also pass validation."""
+    schema = {
+        "type": "record",
+        "name": "test_validate_union_tuple_notation_non_record_types",
+        "fields": [{"name": "field", "type": ["null", "string", branch_schema]}],
+    }
+    parsed_schema = parse_schema(schema)
+    record = {"field": datum}
+
+    assert validate(record, parsed_schema)
+    assert validate_many([record], parsed_schema)
+
+    # The tuple must still be checked against the selected branch
+    assert not validate({"field": (datum[0], None)}, parsed_schema, raise_errors=False)
