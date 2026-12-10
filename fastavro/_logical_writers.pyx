@@ -27,6 +27,7 @@ cdef unsigned int DAYS_PER_MONTH = const.DAYS_PER_MONTH
 
 cdef is_windows = os.name == "nt"
 epoch = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+ZERO_TIMEDELTA = datetime.timedelta(0)
 epoch_naive = datetime.datetime(1970, 1, 1)
 
 
@@ -269,6 +270,9 @@ cpdef prepare_duration(object data, schema):
     cdef int milliseconds
 
     if isinstance(data, datetime.timedelta):
+        if data < ZERO_TIMEDELTA:
+            raise ValueError(
+                "Negative timedelta cannot be written as an Avro duration")
         total_days = data.days
         months = total_days // DAYS_PER_MONTH
         days = total_days % DAYS_PER_MONTH
