@@ -663,3 +663,35 @@ def test_duration_raw_bytes():
     td2 = data2["since"]
     assert isinstance(td2, datetime.timedelta)
     assert td2.total_seconds() == seconds_per_hour
+
+
+@pytest.mark.parametrize(
+    "prepare_duration",
+    [
+        fastavro.write.LOGICAL_WRITERS["fixed-duration"],
+        _logical_writers_py.prepare_duration,
+    ],
+)
+@pytest.mark.parametrize(
+    "negative",
+    [
+        datetime.timedelta(days=-1),
+        datetime.timedelta(seconds=-1),
+        datetime.timedelta(microseconds=-1),
+        datetime.timedelta(days=-40, hours=3),
+    ],
+)
+def test_duration_negative_timedelta_raises(prepare_duration, negative):
+    """An Avro duration is made of unsigned integers, so a negative
+    timedelta cannot be represented and must not be written as garbage."""
+    with pytest.raises(ValueError, match="Negative timedelta"):
+        prepare_duration(negative, duration_schema["fields"][0]["type"])
+
+    with pytest.raises(ValueError, match="Negative timedelta"):
+        serialize(duration_schema, {"since": negative})
+
+
+def test_duration_zero():
+    data = {"since": datetime.timedelta(0)}
+    binary = serialize(duration_schema, data)
+    assert deserialize(duration_schema, binary) == data
