@@ -163,6 +163,8 @@ def write_union(encoder, datum, schema, named_schemas, fname, options):
     else:
         pytype = type(datum)
         most_fields = -1
+        # first logical type conversion error, reported if no branch matches
+        conversion_error = None
 
         # All of Python's floating point values are doubles, so to
         # avoid loss of precision, we should always prefer 'double'
@@ -185,14 +187,24 @@ def write_union(encoder, datum, schema, named_schemas, fname, options):
                     # Nothing except "double" is even worth considering.
                     continue
 
-            if _validate(
-                datum,
-                candidate,
-                named_schemas,
-                raise_errors=False,
-                field="",
-                options=options,
-            ):
+            # A logical type conversion can raise ValueError for a datum that
+            # belongs to another branch (e.g. a plain string checked against
+            # an int-date branch), which just means this branch does not match.
+            try:
+                is_valid = _validate(
+                    datum,
+                    candidate,
+                    named_schemas,
+                    raise_errors=False,
+                    field="",
+                    options=options,
+                )
+            except ValueError as e:
+                if conversion_error is None:
+                    conversion_error = e
+                is_valid = False
+
+            if is_valid:
                 record_type = extract_record_type(candidate)
                 if record_type in named_schemas:
                     # Convert named record types into their full schema so that we can check most_fields
@@ -224,7 +236,7 @@ def write_union(encoder, datum, schema, named_schemas, fname, options):
             field = f"on field {fname}" if fname else ""
             raise ValueError(
                 f"{repr(datum)} (type {pytype}) do not match {schema} {field}"
-            )
+            ) from conversion_error
         index = best_match_index
 
     # write data

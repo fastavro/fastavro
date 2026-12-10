@@ -202,6 +202,10 @@ def _validate_union(datum, schema, named_schemas, parent_ns, raise_errors, optio
                 return True
         except ValidationError as e:
             errors.extend(e.errors)
+        except ValueError:
+            # A logical type conversion failed (e.g. a plain string checked
+            # against an int-date branch), so the datum is not of this type
+            errors.append(ValidationErrorData(datum, s, parent_ns))
     if raise_errors:
         raise ValidationError(*errors)
     return False

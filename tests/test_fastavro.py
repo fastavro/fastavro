@@ -9,6 +9,7 @@ import pytest
 
 import copy
 import datetime
+from decimal import Decimal
 import os
 import sys
 import traceback
@@ -3887,3 +3888,87 @@ def test_return_record_name_is_ignored():
         return_named_type=True,
     )
     assert [{"my_union": None}, {"my_union": ("bar", {"some_field": 2})}] == rt_records
+
+
+def test_union_skips_date_branch_for_non_iso_string():
+    """A plain string must fall through an int-date branch (whose ISO date
+    string conversion raises ValueError) to the string branch."""
+    schema = {
+        "type": "record",
+        "name": "test_union_skips_date_branch_for_non_iso_string",
+        "fields": [
+            {
+                "name": "field",
+                "type": ["null", {"type": "int", "logicalType": "date"}, "string"],
+            }
+        ],
+    }
+    records = [{"field": "hello"}]
+
+    assert roundtrip(schema, records) == records
+    assert fastavro.validation.validate(records[0], schema)
+    assert not fastavro.validation.validate({"field": 1.5}, schema, raise_errors=False)
+
+
+def test_union_skips_decimal_branch_with_too_small_precision():
+    """A decimal that does not fit the first decimal branch must be written
+    with a later decimal branch that it fits."""
+    schema = {
+        "type": "record",
+        "name": "test_union_skips_decimal_branch_with_too_small_precision",
+        "fields": [
+            {
+                "name": "field",
+                "type": [
+                    "null",
+                    {
+                        "type": "bytes",
+                        "logicalType": "decimal",
+                        "precision": 3,
+                        "scale": 1,
+                    },
+                    {
+                        "type": "fixed",
+                        "name": "wide_decimal",
+                        "size": 8,
+                        "logicalType": "decimal",
+                        "precision": 10,
+                        "scale": 1,
+                    },
+                ],
+            }
+        ],
+    }
+    records = [{"field": Decimal("12.3")}, {"field": Decimal("123456.7")}]
+
+    assert roundtrip(schema, records) == records
+    assert fastavro.validation.validate_many(records, schema)
+
+
+def test_union_no_match_keeps_logical_type_conversion_error():
+    """If no union branch matches, the logical type conversion error that
+    explains why is kept as the cause of the raised error."""
+    schema = {
+        "type": "record",
+        "name": "test_union_no_match_keeps_logical_type_conversion_error",
+        "fields": [
+            {
+                "name": "field",
+                "type": [
+                    "null",
+                    {
+                        "type": "bytes",
+                        "logicalType": "decimal",
+                        "precision": 3,
+                        "scale": 1,
+                    },
+                ],
+            }
+        ],
+    }
+    with pytest.raises(ValueError) as exc_info:
+        fastavro.schemaless_writer(
+            BytesIO(), fastavro.parse_schema(schema), {"field": Decimal("123456.7")}
+        )
+    assert isinstance(exc_info.value.__cause__, ValueError)
+    assert "precision" in str(exc_info.value.__cause__)
