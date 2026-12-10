@@ -285,6 +285,8 @@ cdef write_union(bytearray fo, datum, schema, dict named_schemas, fname, dict op
             isinstance(datum, numbers.Integral) and not isinstance(datum, bool)
         )
         most_fields = -1
+        # first logical type conversion error, reported if no branch matches
+        conversion_error = None
 
         # All of Python's floating point values are doubles, so to
         # avoid loss of precision, we should always prefer 'double'
@@ -325,14 +327,24 @@ cdef write_union(bytearray fo, datum, schema, dict named_schemas, fname, dict op
                         break
                 continue
 
-            if _validate(
-                datum,
-                candidate,
-                named_schemas,
-                field="",
-                raise_errors=False,
-                options=options,
-            ):
+            # A logical type conversion can raise ValueError for a datum that
+            # belongs to another branch (e.g. a plain string checked against
+            # an int-date branch), which just means this branch does not match.
+            try:
+                is_valid = _validate(
+                    datum,
+                    candidate,
+                    named_schemas,
+                    field="",
+                    raise_errors=False,
+                    options=options,
+                )
+            except ValueError as e:
+                if conversion_error is None:
+                    conversion_error = e
+                is_valid = False
+
+            if is_valid:
                 record_type = extract_record_type(candidate)
 
                 if record_type in named_schemas:
@@ -373,7 +385,7 @@ cdef write_union(bytearray fo, datum, schema, dict named_schemas, fname, dict op
             field = f"on field {fname}" if fname else ""
             raise ValueError(
                 f"{repr(datum)} (type {pytype}) do not match {schema} {field}"
-            )
+            ) from conversion_error
         index = best_match_index
 
     # write data
