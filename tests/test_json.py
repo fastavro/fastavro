@@ -1183,3 +1183,36 @@ def test_json_reader_preserves_mutable_map_and_nested_defaults():
     ]
     assert schema["fields"][0]["default"] == {"a": 1, "b": 2}
     assert schema["fields"][1]["default"] == {"nums": [3, 4]}
+
+
+_INNER = {"type": "record", "name": "Inner", "fields": [{"name": "x", "type": "int"}]}
+
+
+@pytest.mark.parametrize(
+    "inner_type,values",
+    [
+        (["null", _INNER], [{"x": 1}, None, {"x": 3}]),
+        (_INNER, [{"x": 1}, {"x": 2}]),
+        ({"type": "array", "items": _INNER}, [[{"x": 1}], [], [{"x": 2}]]),
+        ({"type": "map", "values": _INNER}, [{"a": {"x": 1}}, {}, {"b": {"x": 2}}]),
+    ],
+)
+def test_map_of_records_with_nested_record(inner_type, values):
+    """https://github.com/fastavro/fastavro/issues/937"""
+    outer = {
+        "type": "record",
+        "name": "Outer",
+        "fields": [{"name": "inner", "type": inner_type}],
+    }
+    schema = {
+        "type": "record",
+        "name": "Root",
+        "fields": [
+            {"name": "m", "type": {"type": "map", "values": outer}},
+            {"name": "after", "type": "int"},
+        ],
+    }
+    entries = {f"k{i}": {"inner": value} for i, value in enumerate(values)}
+    records = [{"m": entries, "after": 7}] * 2
+
+    assert records == roundtrip(schema, records)

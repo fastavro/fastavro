@@ -3,6 +3,7 @@ from typing import IO, Any, Tuple, List
 
 from .parser import Parser
 from .symbols import (
+    Action,
     RecordStart,
     FieldStart,
     Boolean,
@@ -181,6 +182,9 @@ class AvroJSONDecoder:
             for key in self._current:
                 break
             yield
+            # close the records of this value before leaving the map entry
+            while isinstance(self._parser.stack[-1], Action):
+                self.do_action(self._parser.pop_symbol())
             self._pop()
             del self._current[key]
 
