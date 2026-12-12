@@ -12,6 +12,7 @@ from ._schema import (
 from ._logical_writers import LOGICAL_WRITERS
 from ._schema_common import UnknownType
 from ._validate_common import ValidationError, ValidationErrorData
+from ._write_common import _default_value
 
 ctypedef int int32
 ctypedef unsigned int uint32
@@ -128,13 +129,15 @@ cdef inline bint validate_map(
     return True
 
 
-cdef inline object _get_field_value(object datum, dict f):
+cdef inline object _get_field_value(object datum, dict f, dict named_schemas):
     if f["name"] in datum:
         return datum[f["name"]]
     for alias in f.get("aliases", []):
         if alias in datum:
             return datum[alias]
-    return f.get("default", NoValue)
+    if "default" in f:
+        return _default_value(f["type"], f["default"], named_schemas)
+    return NoValue
 
 
 cdef inline bint validate_record(
@@ -152,7 +155,7 @@ cdef inline bint validate_record(
         return False
 
     for f in schema["fields"]:
-        datum_value = _get_field_value(datum, f)
+        datum_value = _get_field_value(datum, f, named_schemas)
         if datum_value is NoValue and options.get("strict"):
             return False
         elif datum_value is NoValue:

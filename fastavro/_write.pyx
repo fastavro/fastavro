@@ -24,7 +24,7 @@ from ._logical_writers import LOGICAL_WRITERS
 from ._validation import _validate
 from ._read import HEADER_SCHEMA, SYNC_SIZE, MAGIC, reader
 from ._schema import extract_record_type, extract_logical_type, parse_schema
-from ._write_common import _is_appendable
+from ._write_common import _default_value, _is_appendable
 
 CYTHON_MODULE = 1  # Tests check this to confirm whether using the Cython code.
 
@@ -393,6 +393,26 @@ cdef write_union(bytearray fo, datum, schema, dict named_schemas, fname, dict op
     write_data(fo, datum, schema[index], named_schemas, fname, options)
 
 
+cdef inline object _resolve_missing_field(
+    str name,
+    object field_type,
+    dict field,
+    dict named_schemas,
+    dict options,
+):
+    if options.get("strict") or (
+        options.get("strict_allow_default") and "default" not in field
+    ):
+        raise ValueError(
+            f"Field {name} is specified in the schema but missing from the record"
+        )
+    if "default" in field:
+        return _default_value(field_type, field["default"], named_schemas)
+    if "null" in field_type:
+        return None
+    raise ValueError(f"no value and no default for {name}")
+
+
 cdef write_record(bytearray fo, object datum, dict schema, dict named_schemas, dict options):
     """A record is encoded by encoding the values of its fields in the order
     that they are declared. In other words, a record is encoded as just the
@@ -420,38 +440,30 @@ cdef write_record(bytearray fo, object datum, dict schema, dict named_schemas, d
         for field in fields:
             name = field["name"]
             field_type = field["type"]
-            if name not in datum:
-                if options.get("strict") or (
-                    options.get("strict_allow_default") and "default" not in field
-                ):
-                    raise ValueError(
-                        f"Field {name} is specified in the schema but missing from the record"
-                    )
-                elif "default" not in field and "null" not in field_type:
-                    raise ValueError(f"no value and no default for {name}")
-            datum_value = datum.get(name, field.get("default"))
-            if field_type == "float" or field_type == "double":
-                # Handle float values like "NaN"
-                datum_value = float(datum_value)
+            if name in datum:
+                datum_value = datum[name]
+                if field_type == "float" or field_type == "double":
+                    # Handle float values like "NaN"
+                    datum_value = float(datum_value)
+            else:
+                datum_value = _resolve_missing_field(
+                    name, field_type, field, named_schemas, options
+                )
             write_data(fo, datum_value, field_type, named_schemas, name, options)
     else:
         # Faster, special-purpose code where datum is a Python dict.
         for field in fields:
             name = field["name"]
             field_type = field["type"]
-            if name not in d_datum:
-                if options.get("strict") or (
-                    options.get("strict_allow_default") and "default" not in field
-                ):
-                    raise ValueError(
-                        f"Field {name} is specified in the schema but missing from the record"
-                    )
-                elif "default" not in field and "null" not in field_type:
-                    raise ValueError(f"no value and no default for {name}")
-            d_datum_value = d_datum.get(name, field.get("default"))
-            if field_type == "float" or field_type == "double":
-                # Handle float values like "NaN"
-                d_datum_value = float(d_datum_value)
+            if name in d_datum:
+                d_datum_value = d_datum[name]
+                if field_type == "float" or field_type == "double":
+                    # Handle float values like "NaN"
+                    d_datum_value = float(d_datum_value)
+            else:
+                d_datum_value = _resolve_missing_field(
+                    name, field_type, field, named_schemas, options
+                )
             write_data(fo, d_datum_value, field_type, named_schemas, name, options)
 
 

@@ -309,6 +309,123 @@ def test_default_values():
     assert new_records == [{"default_field": "default_value"}]
 
 
+def test_bytes_and_fixed_default_values():
+    """https://github.com/fastavro/fastavro/issues/814"""
+    from decimal import Decimal
+    from collections import OrderedDict
+
+    schema = {
+        "type": "record",
+        "name": "test_bytes_and_fixed_defaults",
+        "fields": [
+            {"name": "id", "type": "int"},
+            {
+                "name": "paid",
+                "type": {
+                    "type": "bytes",
+                    "scale": 2,
+                    "precision": 15,
+                    "logicalType": "decimal",
+                },
+                "default": "\x00",
+            },
+            {
+                "name": "fixed_decimal",
+                "type": {
+                    "type": "fixed",
+                    "name": "FixedDec",
+                    "size": 4,
+                    "scale": 2,
+                    "precision": 8,
+                    "logicalType": "decimal",
+                },
+                "default": "\x00\x00\x00\x64",
+            },
+            {
+                "name": "raw_bytes",
+                "type": "bytes",
+                "default": "\x80\xff",
+            },
+            {
+                "name": "named_fixed",
+                "type": "FixedDec",
+                "default": "\x00\x00\x00\x0a",
+            },
+            {
+                "name": "union_bytes",
+                "type": ["bytes", "null"],
+                "default": "\x01\x02",
+            },
+            {
+                "name": "bytes_array",
+                "type": {"type": "array", "items": "bytes"},
+                "default": ["\x0a", "\xff"],
+            },
+            {
+                "name": "bytes_map",
+                "type": {"type": "map", "values": "bytes"},
+                "default": {"k": "\xfe"},
+            },
+            {
+                "name": "nested",
+                "type": {
+                    "type": "record",
+                    "name": "NestedBytes",
+                    "fields": [
+                        {"name": "b", "type": "bytes", "default": "\x05"},
+                        {"name": "c", "type": "bytes", "default": "\x07"},
+                    ],
+                },
+                "default": {"b": "\x06"},
+            },
+        ],
+    }
+
+    records = [{"id": 1}, OrderedDict([("id", 2)])]
+    assert fastavro.validate({"id": 1}, schema)
+
+    # Cython / default writer + validator
+    buf = BytesIO()
+    fastavro.writer(buf, schema, records, validator=True)
+    buf.seek(0)
+    read_back = list(fastavro.reader(buf))
+
+    expected = [
+        {
+            "id": 1,
+            "paid": Decimal("0.00"),
+            "fixed_decimal": Decimal("1.00"),
+            "raw_bytes": b"\x80\xff",
+            "named_fixed": Decimal("0.10"),
+            "union_bytes": b"\x01\x02",
+            "bytes_array": [b"\x0a", b"\xff"],
+            "bytes_map": {"k": b"\xfe"},
+            "nested": {"b": b"\x06", "c": b"\x07"},
+        },
+        {
+            "id": 2,
+            "paid": Decimal("0.00"),
+            "fixed_decimal": Decimal("1.00"),
+            "raw_bytes": b"\x80\xff",
+            "named_fixed": Decimal("0.10"),
+            "union_bytes": b"\x01\x02",
+            "bytes_array": [b"\x0a", b"\xff"],
+            "bytes_map": {"k": b"\xfe"},
+            "nested": {"b": b"\x06", "c": b"\x07"},
+        },
+    ]
+    assert read_back == expected
+
+    # Pure-Python path
+    from fastavro import _write_py, _validation_py
+
+    assert _validation_py.validate({"id": 1}, schema)
+    py_buf = BytesIO()
+    _write_py.writer(py_buf, schema, records, validator=True)
+    py_buf.seek(0)
+    assert list(fastavro.reader(py_buf)) == expected
+
+
 def test_nullable_values():
     schema = {
         "type": "record",
