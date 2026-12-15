@@ -21,6 +21,7 @@ from warnings import warn
 
 from fastavro import const
 from ._logical_writers import LOGICAL_WRITERS
+from ._validate_common import ValidationError
 from ._validation import _validate
 from ._read import HEADER_SCHEMA, SYNC_SIZE, MAGIC, reader
 from ._schema import extract_record_type, extract_logical_type, parse_schema
@@ -382,6 +383,18 @@ cdef write_union(bytearray fo, datum, schema, dict named_schemas, fname, dict op
                     break
 
         if best_match_index == -1:
+            if conversion_error is None:
+                try:
+                    _validate(
+                        datum,
+                        schema,
+                        named_schemas,
+                        field=fname or "",
+                        raise_errors=True,
+                        options=options,
+                    )
+                except (ValidationError, ValueError) as e:
+                    conversion_error = e
             field = f"on field {fname}" if fname else ""
             raise ValueError(
                 f"{repr(datum)} (type {pytype}) do not match {schema} {field}"

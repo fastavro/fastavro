@@ -19,6 +19,7 @@ from warnings import warn
 from .const import NAMED_TYPES
 from .io.binary_encoder import BinaryEncoder
 from .io.json_encoder import AvroJSONEncoder
+from ._validate_common import ValidationError
 from .validation import _validate
 from .read import HEADER_SCHEMA, SYNC_SIZE, MAGIC, reader
 from .logical_writers import LOGICAL_WRITERS
@@ -258,6 +259,18 @@ def write_union(encoder, datum, schema, named_schemas, fname, options):
                     best_match_index = index
                     break
         if best_match_index == -1:
+            if conversion_error is None:
+                try:
+                    _validate(
+                        datum,
+                        schema,
+                        named_schemas,
+                        field=fname or "",
+                        raise_errors=True,
+                        options=options,
+                    )
+                except (ValidationError, ValueError) as e:
+                    conversion_error = e
             field = f"on field {fname}" if fname else ""
             raise ValueError(
                 f"{repr(datum)} (type {pytype}) do not match {schema} {field}"
