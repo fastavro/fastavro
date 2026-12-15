@@ -1,4 +1,4 @@
-from io import BytesIO
+from io import BytesIO, StringIO
 import math
 import fastavro
 from fastavro.io.binary_decoder import BinaryDecoder
@@ -4080,3 +4080,51 @@ def test_union_no_match_keeps_logical_type_conversion_error():
         )
     assert isinstance(exc_info.value.__cause__, ValueError)
     assert "precision" in str(exc_info.value.__cause__)
+
+
+def test_union_no_match_keeps_validation_error_for_int_overflow():
+    """https://github.com/fastavro/fastavro/issues/794"""
+    schema = {
+        "type": "record",
+        "name": "PostbackDoneEvent",
+        "fields": [
+            {
+                "name": "encoded_transaction_id",
+                "type": [
+                    {
+                        "type": "record",
+                        "name": "EncodedTransactionId",
+                        "fields": [
+                            {"name": "first", "type": "int"},
+                            {"name": "second", "type": "int"},
+                            {"name": "service_type", "type": "int"},
+                        ],
+                    },
+                    "null",
+                ],
+            }
+        ],
+    }
+    parsed_schema = fastavro.parse_schema(schema)
+    record = {
+        "encoded_transaction_id": {
+            "first": 2147638521,
+            "second": 0,
+            "service_type": 0,
+        }
+    }
+
+    with pytest.raises(ValueError) as exc_info:
+        fastavro.schemaless_writer(BytesIO(), parsed_schema, record)
+    cause = exc_info.value.__cause__
+    assert isinstance(cause, fastavro.validation.ValidationError)
+    assert "EncodedTransactionId.first" in str(cause)
+    assert "2147638521" in str(cause)
+    assert "out of range for int" in str(cause)
+
+    with pytest.raises(ValueError) as exc_info_py:
+        fastavro.json_writer(StringIO(), parsed_schema, [record])
+    cause_py = exc_info_py.value.__cause__
+    assert isinstance(cause_py, fastavro.validation.ValidationError)
+    assert "EncodedTransactionId.first" in str(cause_py)
+    assert "out of range for int" in str(cause_py)

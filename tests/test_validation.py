@@ -696,3 +696,18 @@ def test_validate_union_tuple_notation_non_record_types(branch_schema, datum):
 
     # The tuple must still be checked against the selected branch
     assert not validate({"field": (datum[0], None)}, parsed_schema, raise_errors=False)
+
+
+def test_validate_int_and_long_overflow_message():
+    with pytest.raises(ValidationError) as exc_int:
+        validate(2147483648, "int")
+    assert "out of range for int" in str(exc_int.value)
+
+    with pytest.raises(ValidationError) as exc_long:
+        validate(9223372036854775808, "long")
+    assert "out of range for long" in str(exc_long.value)
+
+    # Booleans and non-integral values should still report type mismatch
+    assert "of type <class 'bool'> expected int" in str(
+        ValidationErrorData(True, "int", "flag")
+    )
