@@ -16,7 +16,13 @@ import zlib
 from typing import Union, IO, Iterable, Any, Optional, Dict
 from warnings import warn
 
-from .const import NAMED_TYPES
+from .const import (
+    INT_MAX_VALUE,
+    INT_MIN_VALUE,
+    LONG_MAX_VALUE,
+    LONG_MIN_VALUE,
+    NAMED_TYPES,
+)
 from .io.binary_encoder import BinaryEncoder
 from .io.json_encoder import AvroJSONEncoder
 from ._validate_common import ValidationError
@@ -41,11 +47,25 @@ def write_boolean(encoder, datum, schema, named_schemas, fname, options):
 
 def write_int(encoder, datum, schema, named_schemas, fname, options):
     """int and long values are written using variable-length, zig-zag coding."""
+    if isinstance(datum, numbers.Integral) and not (
+        INT_MIN_VALUE <= datum <= INT_MAX_VALUE
+    ):
+        raise ValueError(
+            f"{fname} is <{datum}> which is out of range for "
+            + f"int ({INT_MIN_VALUE} to {INT_MAX_VALUE})"
+        )
     encoder.write_int(datum)
 
 
 def write_long(encoder, datum, schema, named_schemas, fname, options):
     """int and long values are written using variable-length, zig-zag coding."""
+    if isinstance(datum, numbers.Integral) and not (
+        LONG_MIN_VALUE <= datum <= LONG_MAX_VALUE
+    ):
+        raise ValueError(
+            f"{fname} is <{datum}> which is out of range for "
+            + f"long ({LONG_MIN_VALUE} to {LONG_MAX_VALUE})"
+        )
     encoder.write_long(datum)
 
 

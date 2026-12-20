@@ -494,7 +494,23 @@ cpdef write_data(bytearray fo, datum, schema, dict named_schemas, fname, dict op
             return write_null(fo, datum)
         elif record_type == "string":
             return write_utf8(fo, datum)
-        elif record_type == "int" or record_type == "long":
+        elif record_type == "int":
+            if isinstance(datum, numbers.Integral) and not (
+                const.INT_MIN_VALUE <= datum <= const.INT_MAX_VALUE
+            ):
+                raise ValueError(
+                    f"{fname} is <{datum}> which is out of range for "
+                    + f"int ({const.INT_MIN_VALUE} to {const.INT_MAX_VALUE})"
+                )
+            return write_long(fo, datum)
+        elif record_type == "long":
+            if isinstance(datum, numbers.Integral) and not (
+                const.LONG_MIN_VALUE <= datum <= const.LONG_MAX_VALUE
+            ):
+                raise ValueError(
+                    f"{fname} is <{datum}> which is out of range for "
+                    + f"long ({const.LONG_MIN_VALUE} to {const.LONG_MAX_VALUE})"
+                )
             return write_long(fo, datum)
         elif record_type == "float":
             return write_float(fo, datum)

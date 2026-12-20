@@ -1281,6 +1281,47 @@ def test_long_bounds():
     assert records == roundtrip(schema, records)
 
 
+def test_int_out_of_range_top_level_and_nested():
+    # https://github.com/fastavro/fastavro/issues/587
+    schema = {
+        "type": "record",
+        "name": "test_int_range",
+        "fields": [
+            {"name": "amount", "type": "int"},
+            {
+                "name": "nested",
+                "type": {
+                    "type": "record",
+                    "name": "nested_record",
+                    "fields": [{"name": "amount", "type": "int"}],
+                },
+            },
+        ],
+    }
+
+    record = {"amount": (1 << 31) - 1, "nested": {"amount": -(1 << 31)}}
+    assert [record] == roundtrip(schema, [record])
+
+    for bad in (
+        {"amount": 1 << 31, "nested": {"amount": 0}},
+        {"amount": 0, "nested": {"amount": 1 << 31}},
+        {"amount": -(1 << 31) - 1, "nested": {"amount": 0}},
+    ):
+        with pytest.raises(ValueError, match="out of range for int"):
+            fastavro.schemaless_writer(BytesIO(), schema, bad)
+
+
+def test_long_out_of_range():
+    schema = {
+        "type": "record",
+        "name": "test_long_range",
+        "fields": [{"name": "time", "type": "long"}],
+    }
+
+    with pytest.raises(ValueError, match="out of range for long"):
+        fastavro.schemaless_writer(BytesIO(), schema, {"time": 1 << 63})
+
+
 def test_py37_runtime_error():
     """On Python 3.7+ this test would cause the StopIteration to get raised as
     a RuntimeError.
