@@ -25,7 +25,7 @@ from ._validate_common import ValidationError
 from ._validation import _validate
 from ._read import HEADER_SCHEMA, SYNC_SIZE, MAGIC, reader
 from ._schema import extract_record_type, extract_logical_type, parse_schema
-from ._write_common import _is_appendable
+from ._write_common import _is_appendable, _schema_for_header
 
 CYTHON_MODULE = 1  # Tests check this to confirm whether using the Cython code.
 
@@ -752,30 +752,9 @@ cdef class Writer:
             self.metadata = metadata or {}
             self.metadata["avro.codec"] = codec
 
-            if isinstance(schema, dict):
-                schema = {
-                    key: value
-                    for key, value in schema.items()
-                    if key not in ("__fastavro_parsed", "__named_schemas")
-                }
-            elif isinstance(schema, list):
-                schemas = []
-                for s in schema:
-                    if isinstance(s, dict):
-                        schemas.append(
-                            {
-                                key: value
-                                for key, value in s.items()
-                                if key not in (
-                                    "__fastavro_parsed", "__named_schemas"
-                                )
-                            }
-                        )
-                    else:
-                        schemas.append(s)
-                schema = schemas
-
-            self.metadata["avro.schema"] = json.dumps(schema)
+            self.metadata["avro.schema"] = json.dumps(
+                _schema_for_header(schema, self._named_schemas)
+            )
 
             try:
                 self.block_writer = BLOCK_WRITERS[codec]

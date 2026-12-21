@@ -704,7 +704,8 @@ def load_schema(
 
 def _load_schema(schema_name, repo, named_schemas, write_hint, injected_schemas):
     try:
-        schema = repo.load(schema_name)
+        # Injection edits the schema, while a repository may return a cached object.
+        schema = deepcopy(repo.load(schema_name))
         return _parse_schema_with_repo(
             schema,
             repo,

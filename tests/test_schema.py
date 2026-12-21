@@ -1063,6 +1063,38 @@ def test_load_schema_accepts_custom_repository():
     assert loaded_schema == expected_schema
 
 
+def test_load_schema_with_shared_dependency_across_loads():
+    class Repository(dict, AbstractSchemaRepository):
+        load = dict.__getitem__
+
+    cat = {"type": "record", "name": "Cat", "fields": []}
+    child = {
+        "type": "record",
+        "name": "Child",
+        "fields": [{"name": "cat", "type": "Cat"}],
+    }
+    parent = {
+        "type": "record",
+        "name": "Parent",
+        "fields": [
+            {"name": "child", "type": "Child"},
+            {"name": "grandchild", "type": "GrandChild"},
+        ],
+    }
+    grandchild = {
+        "type": "record",
+        "name": "GrandChild",
+        "fields": [{"name": "cat", "type": "Cat"}],
+    }
+    repo = Repository(Parent=parent, Child=child, GrandChild=grandchild, Cat=cat)
+    for name in ("Child", "GrandChild"):
+        fastavro.schema.load_schema(name, repo=repo)
+    loaded = fastavro.schema.load_schema("Parent", repo=repo)
+    assert loaded["fields"][0]["type"]["fields"][0]["type"] == cat
+    assert loaded["fields"][1]["type"]["fields"][0]["type"] == "Cat"
+    assert child["fields"][0]["type"] == "Cat"
+
+
 def test_schema_expansion_3():
     """https://github.com/fastavro/fastavro/issues/538"""
     references = {
