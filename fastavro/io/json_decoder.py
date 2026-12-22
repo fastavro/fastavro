@@ -26,6 +26,7 @@ from .symbols import (
     ArrayEnd,
     Enum,
     ItemEnd,
+    Sequence,
 )
 
 
@@ -182,9 +183,16 @@ class AvroJSONDecoder:
             for key in self._current:
                 break
             yield
-            # close the records of this value before leaving the map entry
-            while isinstance(self._parser.stack[-1], Action):
-                self.do_action(self._parser.pop_symbol())
+            # close the records of this value before leaving the map entry.
+            # Parts of the value that read nothing, such as empty records,
+            # are still unexpanded here: expand them too, so that their
+            # actions run while the entry is the current object.
+            while isinstance(self._parser.stack[-1], (Action, Sequence)):
+                top = self._parser.pop_symbol()
+                if isinstance(top, Action):
+                    self.do_action(top)
+                else:
+                    self._parser.stack.extend(top.production)
             self._pop()
             del self._current[key]
 
