@@ -377,6 +377,43 @@ def test_empty_records(schema, record, count):
     assert list(json_reader(output, schema)) == records
 
 
+_EMPTY = {"type": "record", "name": "Empty", "fields": []}
+
+
+@pytest.mark.parametrize(
+    "values_type, entries",
+    [
+        (_EMPTY, {"a": {}, "b": {}}),
+        (
+            {
+                "type": "record",
+                "name": "LastEmpty",
+                "fields": [
+                    {"name": "x", "type": "int"},
+                    {"name": "empty", "type": _EMPTY},
+                ],
+            },
+            {"a": {"x": 1, "empty": {}}},
+        ),
+        ({"type": "map", "values": _EMPTY}, {"a": {"b": {}}, "c": {}}),
+        (["null", _EMPTY], {"a": {}, "b": None}),
+    ],
+    ids=["empty", "empty-last-field", "map-of-empty", "union"],
+)
+def test_map_of_empty_records(values_type, entries):
+    schema = {
+        "type": "record",
+        "name": "Root",
+        "fields": [
+            {"name": "m", "type": {"type": "map", "values": values_type}},
+            {"name": "after", "type": "int"},
+        ],
+    }
+    records = [{"m": entries, "after": 7}] * 2
+
+    assert records == roundtrip(schema, records)
+
+
 def test_union_in_array():
     """https://github.com/fastavro/fastavro/issues/399"""
     schema = {
