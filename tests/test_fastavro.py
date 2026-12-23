@@ -4169,3 +4169,49 @@ def test_union_no_match_keeps_validation_error_for_int_overflow():
     assert isinstance(cause_py, fastavro.validation.ValidationError)
     assert "EncodedTransactionId.first" in str(cause_py)
     assert "out of range for int" in str(cause_py)
+
+
+@pytest.mark.parametrize(
+    "logical_type",
+    [
+        "timestamp-millis",
+        "timestamp-micros",
+        "local-timestamp-millis",
+        "local-timestamp-micros",
+    ],
+)
+def test_union_datetime_prefers_timestamp_over_date(logical_type):
+    """datetime is a subclass of date, but writing it to a 'date' branch drops
+    the time of day, so a timestamp branch must win even if listed later."""
+    schema = [
+        "null",
+        {"type": "int", "logicalType": "date"},
+        {"type": "long", "logicalType": logical_type},
+    ]
+    value = datetime.datetime(2026, 3, 4, 15, 30, 45)
+    if not logical_type.startswith("local"):
+        value = value.replace(tzinfo=datetime.timezone.utc)
+
+    assert roundtrip(schema, [value]) == [value]
+    assert roundtrip(schema, [value.date()]) == [value.date()]
+    assert roundtrip(schema, [None]) == [None]
+
+    json_output = StringIO()
+    fastavro.json_writer(json_output, schema, [value])
+    assert json_output.getvalue().startswith('{"long":')
+
+
+@pytest.mark.parametrize(
+    "other_branch",
+    [
+        "long",
+        "string",
+        # there is no writer for timestamp-nanos, so it cannot take a datetime
+        {"type": "long", "logicalType": "timestamp-nanos"},
+    ],
+)
+def test_union_datetime_still_written_as_date_without_timestamp(other_branch):
+    schema = [{"type": "int", "logicalType": "date"}, other_branch]
+    value = datetime.datetime(2026, 3, 4, 15, 30, 45)
+
+    assert roundtrip(schema, [value]) == [value.date()]
