@@ -5,6 +5,7 @@
 # Apache 2.0 license (http://www.apache.org/licenses/LICENSE-2.0)
 
 from abc import ABC, abstractmethod
+import datetime
 import json
 import numbers
 from io import BytesIO
@@ -24,7 +25,7 @@ from .validation import _validate
 from .read import HEADER_SCHEMA, SYNC_SIZE, MAGIC, reader
 from .logical_writers import LOGICAL_WRITERS
 from .schema import extract_record_type, extract_logical_type, parse_schema
-from ._write_common import _is_appendable
+from ._write_common import DATETIME_LOGICAL_TYPES, _is_appendable
 from .types import Schema, NamedSchemas
 
 
@@ -206,6 +207,18 @@ def write_union(encoder, datum, schema, named_schemas, fname, options):
                     matched_double = True
                     if not is_integral:
                         break
+                continue
+
+            # datetime is a subclass of date, so a "date" branch would accept it
+            # and drop the time of day. Leave it for the timestamp branch.
+            if (
+                isinstance(datum, datetime.datetime)
+                and extract_logical_type(candidate) == "int-date"
+                and any(
+                    extract_logical_type(other) in DATETIME_LOGICAL_TYPES
+                    for other in schema
+                )
+            ):
                 continue
 
             # A logical type conversion can raise ValueError for a datum that
