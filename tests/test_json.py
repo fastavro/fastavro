@@ -1253,3 +1253,22 @@ def test_map_of_records_with_nested_record(inner_type, values):
     records = [{"m": entries, "after": 7}] * 2
 
     assert records == roundtrip(schema, records)
+
+
+def test_default_for_named_enum_reference():
+    schema = {
+        "type": "record",
+        "name": "Pair",
+        "fields": [
+            {
+                "name": "left",
+                "type": {"type": "enum", "name": "Color", "symbols": ["RED", "BLUE"]},
+            },
+            {"name": "right", "type": "Color", "default": "BLUE"},
+        ],
+    }
+    records = StringIO('{"left":"RED"}\n{"left":"BLUE","right":"RED"}')
+    assert list(json_reader(records, schema)) == [
+        {"left": "RED", "right": "BLUE"},
+        {"left": "BLUE", "right": "RED"},
+    ]
