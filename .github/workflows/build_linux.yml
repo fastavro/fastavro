@@ -64,6 +64,7 @@ jobs:
         qemu:
           - x86_64
           - aarch64
+          - riscv64
         libc:
           - "manylinux"
           - "musllinux"
