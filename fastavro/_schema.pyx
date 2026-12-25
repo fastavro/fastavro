@@ -141,6 +141,7 @@ def parse_schema(
                 named_schemas,
                 NO_DEFAULT,
                 _ignore_default_error,
+                "",
             )
 
     if _force or expand:
@@ -153,6 +154,7 @@ def parse_schema(
             named_schemas,
             NO_DEFAULT,
             _ignore_default_error,
+            "",
         )
     elif isinstance(schema, dict) and "__fastavro_parsed" in schema:
         return schema
@@ -180,6 +182,7 @@ def parse_schema(
             named_schemas,
             NO_DEFAULT,
             _ignore_default_error,
+            "",
         )
 
 
@@ -227,6 +230,7 @@ cdef _parse_schema(
     named_schemas,
     default,
     ignore_default_error,
+    location,
 ):
     # union schemas
     if isinstance(schema, list):
@@ -240,6 +244,7 @@ cdef _parse_schema(
                 named_schemas,
                 NO_DEFAULT,
                 ignore_default_error,
+                location,
             )
             for s in schema
         ]
@@ -265,7 +270,7 @@ cdef _parse_schema(
             schema = namespace + "." + schema
 
         if schema not in named_schemas:
-            raise UnknownType(schema)
+            raise UnknownType(schema, location)
 
         if expand and "name" in named_schemas[schema]:
             # If `name` is in the schema, it has been fully resolved and so we
@@ -332,6 +337,7 @@ cdef _parse_schema(
                 named_schemas,
                 NO_DEFAULT,
                 ignore_default_error,
+                location + "[]",
             )
             if default is not NO_DEFAULT and not isinstance(default, list):
                 _raise_default_value_error(
@@ -348,6 +354,7 @@ cdef _parse_schema(
                 named_schemas,
                 NO_DEFAULT,
                 ignore_default_error,
+                location + "{}",
             )
             if default is not NO_DEFAULT and not isinstance(default, dict):
                 _raise_default_value_error(
@@ -402,6 +409,12 @@ cdef _parse_schema(
 
             named_schemas[fullname] = parsed_schema
 
+            record_name = fullname.rpartition(".")[2]
+            if location:
+                location = f"{location}.{record_name}"
+            else:
+                location = record_name
+
             fields = []
             for field in schema.get("fields", []):
                 fields.append(
@@ -412,6 +425,7 @@ cdef _parse_schema(
                         names,
                         named_schemas,
                         ignore_default_error,
+                        location,
                     )
                 )
 
@@ -448,12 +462,14 @@ cdef _parse_schema(
                     )
 
         else:
-            raise UnknownType(schema)
+            raise UnknownType(schema, location)
 
         return parsed_schema
 
 
-cdef parse_field(field, namespace, expand, names, named_schemas, ignore_default_error):
+cdef parse_field(
+    field, namespace, expand, names, named_schemas, ignore_default_error, location
+):
     if not isinstance(field, dict):
         raise SchemaParseException(
             f"Record field must be a dict, not {type(field).__name__}: {field}"
@@ -492,6 +508,7 @@ cdef parse_field(field, namespace, expand, names, named_schemas, ignore_default_
         named_schemas,
         default,
         ignore_default_error,
+        f"{location}.{field['name']}",
     )
 
     return parsed_field
