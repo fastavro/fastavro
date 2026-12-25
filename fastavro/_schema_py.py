@@ -279,6 +279,7 @@ def parse_schema(
                 named_schemas,
                 NO_DEFAULT,
                 _ignore_default_error,
+                "",
             )
 
     if _force or expand:
@@ -291,6 +292,7 @@ def parse_schema(
             named_schemas,
             NO_DEFAULT,
             _ignore_default_error,
+            "",
         )
     elif isinstance(schema, dict) and "__fastavro_parsed" in schema:
         return schema
@@ -318,6 +320,7 @@ def parse_schema(
             named_schemas,
             NO_DEFAULT,
             _ignore_default_error,
+            "",
         )
 
 
@@ -366,6 +369,7 @@ def _parse_schema(
     named_schemas: NamedSchemas,
     default: Any,
     ignore_default_error: bool,
+    location: str,
 ) -> Schema:
     # union schemas
     if isinstance(schema, list):
@@ -379,6 +383,7 @@ def _parse_schema(
                 named_schemas,
                 NO_DEFAULT,
                 ignore_default_error,
+                location,
             )
             for s in schema
         ]
@@ -402,7 +407,7 @@ def _parse_schema(
             schema = namespace + "." + schema
 
         if schema not in named_schemas:
-            raise UnknownType(schema)
+            raise UnknownType(schema, location)
 
         if expand and "name" in named_schemas[schema]:
             # If `name` is in the schema, it has been fully resolved and so we
@@ -469,6 +474,7 @@ def _parse_schema(
                 named_schemas,
                 NO_DEFAULT,
                 ignore_default_error,
+                location + "[]",
             )
             if default is not NO_DEFAULT and not isinstance(default, list):
                 _raise_default_value_error(default, schema_type, ignore_default_error)
@@ -483,6 +489,7 @@ def _parse_schema(
                 named_schemas,
                 NO_DEFAULT,
                 ignore_default_error,
+                location + "{}",
             )
             if default is not NO_DEFAULT and not isinstance(default, dict):
                 _raise_default_value_error(default, schema_type, ignore_default_error)
@@ -529,6 +536,12 @@ def _parse_schema(
 
             named_schemas[fullname] = parsed_schema
 
+            record_name = fullname.rpartition(".")[2]
+            if location:
+                location = f"{location}.{record_name}"
+            else:
+                location = record_name
+
             fields = []
             for field in schema.get("fields", []):
                 fields.append(
@@ -539,6 +552,7 @@ def _parse_schema(
                         names,
                         named_schemas,
                         ignore_default_error,
+                        location,
                     )
                 )
 
@@ -573,12 +587,14 @@ def _parse_schema(
                     )
 
         else:
-            raise UnknownType(schema)
+            raise UnknownType(schema, location)
 
         return parsed_schema
 
 
-def parse_field(field, namespace, expand, names, named_schemas, ignore_default_error):
+def parse_field(
+    field, namespace, expand, names, named_schemas, ignore_default_error, location
+):
     if not isinstance(field, dict):
         raise SchemaParseException(
             f"Record field must be a dict, not {type(field).__name__}: {field}"
@@ -614,6 +630,7 @@ def parse_field(field, namespace, expand, names, named_schemas, ignore_default_e
         named_schemas,
         default,
         ignore_default_error,
+        f"{location}.{field['name']}",
     )
 
     return parsed_field

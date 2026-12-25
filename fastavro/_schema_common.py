@@ -39,9 +39,24 @@ FINGERPRINT_ALGORITHMS = (
 
 
 class UnknownType(ValueError):
-    def __init__(self, name):
+    """Raised when a schema uses a type that is not defined
+
+    `name` is the unknown type and `location`, if known, is where in the schema
+    it is used. In a location, `[]` stands for the items of an array and `{}`
+    for the values of a map, for example `outer.nested[].sub.field`.
+    """
+
+    def __init__(self, name, location=""):
         super().__init__(name)
         self.name = name
+        self.location = location
+
+    def __str__(self):
+        if not self.location:
+            return super().__str__()
+        # For a schema like {"type": "unknown"}, name is that whole dictionary
+        type_name = self.name["type"] if isinstance(self.name, dict) else self.name
+        return f"unknown type '{type_name}' used in {self.location}"
 
 
 class SchemaParseException(Exception):
