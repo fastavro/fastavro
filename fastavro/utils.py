@@ -76,6 +76,8 @@ def gen_data(schema: Schema, named_schemas: NamedSchemas) -> Any:
         return random.randbytes(10)
     elif record_type == "fixed":
         fixed_schema = cast(Dict[str, Any], schema)
+        if logical_type == "fixed-uuid":
+            return uuid.uuid4().bytes
         return random.randbytes(fixed_schema["size"])
     elif record_type == "enum":
         enum_schema = cast(Dict[str, Any], schema)
