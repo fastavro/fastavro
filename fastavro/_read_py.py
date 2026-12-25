@@ -85,6 +85,18 @@ def match_schemas(w_schema, r_schema, named_schemas, raise_on_error=True):
         # as the writer
         for schema in r_schema:
             if match_types(w_schema, schema, named_schemas):
+                # A reader union can refer to a named schema defined in a
+                # different branch.  Resolve that reference here when the
+                # writer branch is inline so record/enum/fixed readers receive
+                # the schema object they expect.
+                if (
+                    isinstance(w_schema, dict)
+                    and isinstance(schema, str)
+                    and schema not in AVRO_TYPES
+                    and named_schemas
+                    and "reader" in named_schemas
+                ):
+                    return named_schemas["reader"].get(schema, schema)
                 return schema
         else:
             if raise_on_error:
