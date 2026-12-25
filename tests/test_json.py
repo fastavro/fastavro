@@ -1,5 +1,5 @@
 from copy import deepcopy
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 import math
 
@@ -1272,3 +1272,49 @@ def test_default_for_named_enum_reference():
         {"left": "RED", "right": "BLUE"},
         {"left": "BLUE", "right": "RED"},
     ]
+
+
+@pytest.mark.parametrize("indent", [None, 2])
+@pytest.mark.parametrize("separator", ["\n", "\r\n", "\n\n", " "])
+@pytest.mark.parametrize("binary", [False, True])
+def test_json_reader_does_not_depend_on_line_breaks(indent, separator, binary):
+    """https://github.com/fastavro/fastavro/issues/778"""
+    schema = {
+        "type": "record",
+        "name": "Reading",
+        "fields": [
+            {"name": "station", "type": "string"},
+            {"name": "temps", "type": {"type": "array", "items": "int"}},
+        ],
+    }
+    records = [
+        {"station": "Zürich\n{1}", "temps": [1, -2]},
+        {"station": "", "temps": []},
+    ]
+    text = separator.join(
+        json.dumps(record, indent=indent, ensure_ascii=False) for record in records
+    )
+    text += separator
+
+    fo = BytesIO(text.encode()) if binary else StringIO(text)
+    assert list(json_reader(fo, schema)) == records
+
+
+@pytest.mark.parametrize("text", ["", "\n", " \n\n"])
+def test_json_reader_without_records(text):
+    assert list(json_reader(StringIO(text), "int")) == []
+
+
+@pytest.mark.parametrize("text", ['{"a": 1}}', '{"a": 1', '{"a": 1}\n{"a": 2},\n'])
+def test_json_reader_rejects_malformed_json(text):
+    schema = {
+        "type": "record",
+        "name": "R",
+        "fields": [{"name": "a", "type": "int"}],
+    }
+    with pytest.raises(json.JSONDecodeError):
+        json_reader(StringIO(text), schema)
+
+
+def test_json_reader_accepts_an_iterable_of_lines():
+    assert list(json_reader(iter(["1", "2"]), "int")) == [1, 2]

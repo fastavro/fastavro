@@ -1,4 +1,5 @@
 import json
+import re
 from typing import IO, Any, Tuple, List
 
 from .parser import Parser
@@ -29,6 +30,32 @@ from .symbols import (
     Sequence,
 )
 
+_WHITESPACE = re.compile(r"[ \t\n\r]*")
+
+
+def _load_json_values(fo: IO) -> List[Any]:
+    """Load all JSON values of a file, no matter how they are split into lines."""
+    lines = [line.rstrip() for line in fo]
+    if lines and isinstance(lines[0], bytes):
+        encoded = b"\n".join(lines)
+        text = encoded.decode(json.detect_encoding(encoded))
+    else:
+        text = "\n".join(lines)
+
+    def skip_whitespace(position: int) -> int:
+        match = _WHITESPACE.match(text, position)
+        assert match  # the pattern also matches an empty string
+        return match.end()
+
+    json_decoder = json.JSONDecoder()
+    values = []
+    position = skip_whitespace(0)
+    while position < len(text):
+        value, position = json_decoder.raw_decode(text, position)
+        values.append(value)
+        position = skip_whitespace(position)
+    return values
+
 
 class AvroJSONDecoder:
     """Decoder for the avro JSON format.
@@ -46,7 +73,7 @@ class AvroJSONDecoder:
     def __init__(self, fo: IO):
         self._fo = fo
         self._stack: List[Tuple[Any, str]] = []
-        self._json_data = [json.loads(line.strip()) for line in fo]
+        self._json_data = _load_json_values(fo)
         if self._json_data:
             self._current = self._json_data.pop(0)
             self.done = False
