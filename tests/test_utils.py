@@ -156,6 +156,12 @@ def test_enum_symbols_get_anonymized():
             "scale": 2,
         },
         {"type": "string", "logicalType": "uuid"},
+        {
+            "type": "fixed",
+            "name": "fixed_uuid",
+            "size": 16,
+            "logicalType": "uuid",
+        },
         {"type": "int", "logicalType": "date"},
         {"type": "int", "logicalType": "time-millis"},
         {"type": "long", "logicalType": "time-micros"},

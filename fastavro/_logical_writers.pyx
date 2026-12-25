@@ -247,6 +247,13 @@ cpdef prepare_uuid(object data, schema):
         return data
 
 
+cpdef prepare_fixed_uuid(object data, schema):
+    if isinstance(data, uuid.UUID):
+        return data.bytes
+    else:
+        return data
+
+
 cpdef prepare_time_millis(object data, schema):
     if isinstance(data, datetime.time):
         return int(
@@ -290,6 +297,7 @@ LOGICAL_WRITERS = {
     "bytes-decimal": prepare_bytes_decimal,
     "fixed-decimal": prepare_fixed_decimal,
     "string-uuid": prepare_uuid,
+    "fixed-uuid": prepare_fixed_uuid,
     "int-time-millis": prepare_time_millis,
     "long-time-micros": prepare_time_micros,
     "fixed-duration": prepare_duration,

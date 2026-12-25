@@ -50,6 +50,10 @@ cpdef read_uuid(data, writer_schema=None, reader_schema=None):
     return UUID(data)
 
 
+cpdef read_fixed_uuid(data, writer_schema=None, reader_schema=None):
+    return UUID(bytes=data)
+
+
 cpdef read_decimal(data, writer_schema=None, reader_schema=None):
     scale = writer_schema.get("scale", 0)
     precision = writer_schema["precision"]
@@ -97,6 +101,7 @@ LOGICAL_READERS = {
     "bytes-decimal": read_decimal,
     "fixed-decimal": read_decimal,
     "string-uuid": read_uuid,
+    "fixed-uuid": read_fixed_uuid,
     "int-time-millis": read_time_millis,
     "long-time-micros": read_time_micros,
     "fixed-duration": read_duration,
