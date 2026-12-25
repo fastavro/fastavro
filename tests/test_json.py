@@ -633,6 +633,179 @@ def test_self_one_to_one_relationship_null_required():
         roundtrip(schema, records)
 
 
+@pytest.mark.parametrize("namespace", [None, "example"])
+@pytest.mark.parametrize("operation", ["read", "write", "write_untagged"])
+def test_recursive_json_long_list(namespace, operation):
+    fullname = f"{namespace}.LongList" if namespace else "LongList"
+    schema = {
+        "type": "record",
+        "name": fullname,
+        "fields": [
+            {"name": "value", "type": "long"},
+            {"name": "next", "type": ["null", fullname]},
+        ],
+    }
+    records = [{"value": 0, "next": None}]
+    encoded = [{"value": 0, "next": None}]
+    for value in range(1, 7):
+        records.append({"value": value, "next": records[-1]})
+        encoded.append({"value": value, "next": {fullname: encoded[-1]}})
+
+    if operation == "read":
+        expected_json = "\n".join(json.dumps(record) for record in encoded)
+        assert list(json_reader(StringIO(expected_json), schema)) == records
+    else:
+        write_union_type = operation == "write"
+        output = StringIO()
+        json_writer(output, schema, records, write_union_type=write_union_type)
+        expected = encoded if write_union_type else records
+        lines = output.getvalue().splitlines()
+        assert [json.loads(line) for line in lines] == expected
+
+
+@pytest.mark.parametrize(
+    "container, child_key", [("array", "items"), ("map", "values")]
+)
+def test_recursive_json_collection(container, child_key):
+    schema = {
+        "type": "record",
+        "name": "Node",
+        "fields": [
+            {"name": "children", "type": {"type": container, child_key: "Node"}}
+        ],
+    }
+    if container == "array":
+        leaf = {"children": []}
+        record = {"children": [{"children": [leaf]}, leaf]}
+    else:
+        leaf = {"children": {}}
+        record = {"children": {"one": {"children": {"nested": leaf}}, "two": leaf}}
+
+    output = StringIO()
+    json_writer(output, schema, [record, leaf])
+    assert [json.loads(line) for line in output.getvalue().splitlines()] == [
+        record,
+        leaf,
+    ]
+    output.seek(0)
+    assert list(json_reader(output, schema)) == [record, leaf]
+
+
+def test_recursive_json_mutual_records():
+    schema = {
+        "type": "record",
+        "name": "A",
+        "fields": [
+            {
+                "name": "b",
+                "type": {
+                    "type": "record",
+                    "name": "B",
+                    "fields": [{"name": "a", "type": ["null", "A"], "default": None}],
+                },
+            }
+        ],
+    }
+    records = [{"b": {"a": {"b": {"a": {"b": {"a": None}}}}}}]
+    assert roundtrip(schema, records) == records
+
+
+def test_recursive_json_multiple_fields():
+    schema = {
+        "type": "record",
+        "name": "Tree",
+        "fields": [
+            {"name": "left", "type": ["null", "Tree"], "default": None},
+            {"name": "right", "type": ["null", "Tree"], "default": None},
+        ],
+    }
+    leaf = {"left": None, "right": None}
+    records = [{"left": {"left": leaf, "right": None}, "right": leaf}]
+    assert roundtrip(schema, records) == records
+    assert list(
+        json_reader(StringIO('{"left":{"Tree":{"right":{"Tree":{}}}}}'), schema)
+    ) == [{"left": {"left": None, "right": leaf}, "right": None}]
+
+
+def test_recursive_json_missing_required_field():
+    schema = {
+        "type": "record",
+        "name": "Node",
+        "fields": [{"name": "next", "type": ["null", "Node"]}],
+    }
+    with pytest.raises(ValueError, match="no value and no default"):
+        list(json_reader(StringIO('{"next":{"Node":{}}}'), schema))
+
+
+def test_recursive_json_named_record_defaults():
+    schema = {
+        "type": "record",
+        "name": "Pair",
+        "fields": [
+            {
+                "name": "left",
+                "type": {
+                    "type": "record",
+                    "name": "Node",
+                    "fields": [
+                        {"name": "value", "type": "int"},
+                        {"name": "next", "type": ["null", "Node"], "default": None},
+                    ],
+                },
+                "default": {"value": 1},
+            },
+            {"name": "right", "type": "Node", "default": {"value": 2}},
+            {"name": "required", "type": "Node"},
+        ],
+    }
+    records = StringIO('{"required":{"value":3}}\n{"required":{"value":4}}')
+    assert list(json_reader(records, schema)) == [
+        {
+            "left": {"value": 1, "next": None},
+            "right": {"value": 2, "next": None},
+            "required": {"value": value, "next": None},
+        }
+        for value in (3, 4)
+    ]
+    with pytest.raises(ValueError, match="no value and no default"):
+        list(json_reader(StringIO("{}"), schema))
+
+
+def test_repeated_json_record_with_similar_named_type():
+    schema = {
+        "type": "record",
+        "name": "Pair",
+        "fields": [
+            {
+                "name": "first",
+                "type": {
+                    "type": "record",
+                    "name": "Address",
+                    "fields": [
+                        {
+                            "name": "kind",
+                            "type": {
+                                "type": "enum",
+                                "name": "AddressType",
+                                "symbols": ["HOME", "WORK"],
+                            },
+                        },
+                        {"name": "other_kind", "type": "AddressType"},
+                    ],
+                },
+            },
+            {"name": "second", "type": "Address"},
+        ],
+    }
+    records = [
+        {
+            "first": {"kind": "HOME", "other_kind": "WORK"},
+            "second": {"kind": "WORK", "other_kind": "HOME"},
+        }
+    ]
+    assert roundtrip(schema, records) == records
+
+
 def test_enum_named_type():
     """https://github.com/fastavro/fastavro/issues/450"""
     schema = {
