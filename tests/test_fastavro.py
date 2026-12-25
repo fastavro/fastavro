@@ -23,6 +23,35 @@ from .conftest import is_testing_pure_python
 
 data_dir = join(abspath(dirname(__file__)), "avro-files")
 
+
+def test_writer_includes_external_named_schema():
+    child_schema = {"type": "record", "name": "Child", "fields": []}
+    parent_schema = {
+        "type": "record",
+        "name": "Parent",
+        "fields": [
+            {
+                "name": "Child",
+                "doc": "Child",
+                "type": "Child",
+                "default": {},
+                "x-meta": {"type": "Child"},
+            },
+            {"name": "other_child", "type": "Child"},
+        ],
+    }
+    named_schemas = {}
+    fastavro.parse_schema(child_schema, named_schemas=named_schemas)
+    parsed_parent = fastavro.parse_schema(
+        parent_schema, named_schemas=named_schemas
+    )
+
+    file = BytesIO()
+    fastavro.writer(file, parsed_parent, [{"Child": {}, "other_child": {}}])
+    file.seek(0)
+
+    assert list(fastavro.reader(file)) == [{"Child": {}, "other_child": {}}]
+
 has_snappy = False
 
 try:

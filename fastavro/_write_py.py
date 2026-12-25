@@ -28,6 +28,68 @@ from ._write_common import _is_appendable
 from .types import Schema, NamedSchemas
 
 
+def _schema_for_header(schema, named_schemas):
+    """Expand named-schema references once for the Avro file header."""
+    emitted = set()
+    inline_names = set()
+
+    def find_inline(value):
+        if isinstance(value, list):
+            for item in value:
+                find_inline(item)
+        elif isinstance(value, dict):
+            value_type = value.get("type")
+            if isinstance(value_type, str) and value_type in NAMED_TYPES:
+                name = value.get("name")
+                if name:
+                    inline_names.add(name)
+                    namespace = value.get("namespace")
+                    if namespace and "." not in name:
+                        inline_names.add(f"{namespace}.{name}")
+                for field in value.get("fields", []):
+                    find_inline(field.get("type"))
+            elif value_type == "array":
+                find_inline(value.get("items"))
+            elif value_type == "map":
+                find_inline(value.get("values"))
+
+    find_inline(schema)
+    external_names = set(named_schemas) - inline_names
+
+    def copy_schema(value):
+        if isinstance(value, str):
+            definition = named_schemas.get(value)
+            if definition is None or value not in external_names or value in emitted:
+                return value
+            emitted.add(value)
+            return copy_schema(definition)
+        if isinstance(value, list):
+            return [copy_schema(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        value_type = value.get("type")
+        result = {key: item for key, item in value.items()
+                  if key != "__named_schemas"}
+        if isinstance(value_type, str) and value_type in NAMED_TYPES:
+            name = value.get("name")
+            if name:
+                emitted.add(name)
+            result["fields"] = [copy_field(field) for field in value.get("fields", [])]
+        elif value_type == "array" and "items" in value:
+            result["items"] = copy_schema(value["items"])
+        elif value_type == "map" and "values" in value:
+            result["values"] = copy_schema(value["values"])
+        return result
+
+    def copy_field(field):
+        result = dict(field)
+        if "type" in field:
+            result["type"] = copy_schema(field["type"])
+        return result
+
+    return copy_schema(schema)
+
+
 def write_null(encoder, datum, schema, named_schemas, fname, options):
     """null is written as zero bytes"""
     encoder.write_null()
@@ -539,7 +601,9 @@ class GenericWriter(ABC):
                     schemas.append(s)
             schema = schemas
 
-        self.metadata["avro.schema"] = json.dumps(schema)
+        self.metadata["avro.schema"] = json.dumps(
+            _schema_for_header(schema, self._named_schemas)
+        )
 
     @abstractmethod
     def write(self, record):
