@@ -1000,6 +1000,254 @@ def test_nullable_named_schema_reference_in_reader_union(reader):
     assert decoded == {"foo": {"a": 101, "b": 1512}, "bar": None}
 
 
+def _same_name_types(kind):
+    """Two named types that only differ in their namespace, and their values"""
+    if kind == "record":
+        v1 = {"fields": [{"name": "id", "type": "long"}]}
+        v2 = {
+            "fields": [
+                {"name": "id", "type": "long"},
+                {"name": "total", "type": "double"},
+            ]
+        }
+        values = {"id": 1}, {"id": 7, "total": 9.5}
+    elif kind == "enum":
+        v1 = {"symbols": ["A", "B"], "default": "A"}
+        v2 = {"symbols": ["B", "C"]}
+        values = "A", "C"
+    else:
+        v1 = v2 = {"size": 2}
+        values = b"v1", b"v2"
+    types = [
+        {"type": kind, "name": "Order", "namespace": namespace, **schema}
+        for namespace, schema in (("v1", v1), ("v2", v2))
+    ]
+    return types, values
+
+
+@pytest.mark.parametrize(
+    "reader", [fastavro.schemaless_reader, _read_py.schemaless_reader]
+)
+@pytest.mark.parametrize("by_reference", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("kind", ["record", "enum", "fixed"])
+def test_reader_union_prefers_branch_with_same_full_name(
+    reader, by_reference, reverse, kind
+):
+    """Named types match on their unqualified name, but if several branches of
+    the reader's union do, the one with the writer's full name has to be used."""
+    types, values = _same_name_types(kind)
+
+    def schema(union, extra_fields):
+        fields = []
+        if by_reference:
+            fields += [{"name": t["namespace"], "type": t} for t in types]
+            union = [f"{t['namespace']}.Order" for t in union]
+        fields += [{"name": "union", "type": union}, {"name": "single", "type": "int"}]
+        return {"type": "record", "name": "Event", "fields": fields + extra_fields}
+
+    writer_schema = schema(types, [])
+    reader_schema = schema(
+        types[::-1] if reverse else types,
+        [{"name": "new", "type": "string", "default": ""}],
+    )
+
+    for name, value in zip(("v1.Order", "v2.Order"), values):
+        record = {"union": (name, value), "single": 3}
+        if by_reference:
+            record.update(v1=values[0], v2=values[1])
+        bio = BytesIO()
+        fastavro.schemaless_writer(bio, writer_schema, record)
+        bio.seek(0)
+        decoded = reader(bio, writer_schema, reader_schema, return_named_type=True)
+        assert decoded == {**record, "new": ""}
+
+
+@pytest.mark.parametrize(
+    "reader", [fastavro.schemaless_reader, _read_py.schemaless_reader]
+)
+def test_reader_union_full_name_when_writer_is_not_a_union(reader):
+    (v1, v2), (_, value) = _same_name_types("record")
+    bio = BytesIO()
+    fastavro.schemaless_writer(bio, v2, value)
+    bio.seek(0)
+    assert reader(bio, v2, ["null", v1, v2]) == value
+
+
+@pytest.mark.parametrize(
+    "reader", [fastavro.schemaless_reader, _read_py.schemaless_reader]
+)
+def test_reader_union_prefers_branch_with_full_name_as_alias(reader):
+    (v1, v2), (_, value) = _same_name_types("record")
+    renamed = {**v2, "name": "Purchase", "aliases": ["v2.Order"]}
+    bio = BytesIO()
+    fastavro.schemaless_writer(bio, [v1, v2], ("v2.Order", value))
+    bio.seek(0)
+    decoded = reader(bio, [v1, v2], [v1, renamed], return_record_name=True)
+    assert decoded == ("v2.Purchase", value)
+
+
+@pytest.mark.parametrize(
+    "reader", [fastavro.schemaless_reader, _read_py.schemaless_reader]
+)
+def test_reader_union_falls_back_to_first_unqualified_match(reader):
+    (v1, v2), (value, _) = _same_name_types("record")
+    writer_schema = {**v1, "namespace": "v0"}
+    bio = BytesIO()
+    fastavro.schemaless_writer(bio, writer_schema, value)
+    bio.seek(0)
+    decoded = reader(bio, writer_schema, ["null", v1, v2])
+    assert decoded == value
+
+
+@pytest.mark.parametrize(
+    "reader", [fastavro.schemaless_reader, _read_py.schemaless_reader]
+)
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("kind", ["record", "enum", "fixed"])
+def test_reader_union_defines_type_that_writer_refers_to(reader, reverse, kind):
+    """The writer uses the name of a type it has defined before, and the reader's
+    union has the definition of that type."""
+    (v1, v2), (_, value) = _same_name_types(kind)
+    writer_schema = {
+        "type": "record",
+        "name": "Event",
+        "fields": [{"name": "old", "type": v2}, {"name": "order", "type": "v2.Order"}],
+    }
+    union = ["v1.Order", v2]
+    reader_schema = {
+        "type": "record",
+        "name": "Event",
+        "fields": [
+            {"name": "first", "type": ["null", v1], "default": None},
+            {"name": "order", "type": union[::-1] if reverse else union},
+        ],
+    }
+    bio = BytesIO()
+    fastavro.schemaless_writer(bio, writer_schema, {"old": value, "order": value})
+    bio.seek(0)
+    decoded = reader(bio, writer_schema, reader_schema)
+    assert decoded == {"first": None, "order": value}
+
+
+@pytest.mark.parametrize(
+    "reader", [fastavro.schemaless_reader, _read_py.schemaless_reader]
+)
+@pytest.mark.parametrize("by_reference", [False, True])
+@pytest.mark.parametrize(
+    "kind,other",
+    [
+        ("record", {"type": "enum", "symbols": ["A"]}),
+        ("record", {"type": "fixed", "size": 2}),
+        ("enum", {"type": "record", "fields": []}),
+        ("enum", {"type": "fixed", "size": 2}),
+        ("fixed", {"type": "record", "fields": []}),
+        ("fixed", {"type": "enum", "symbols": ["A"]}),
+        ("fixed", {"type": "fixed", "size": 3}),
+    ],
+)
+def test_reader_union_ignores_full_name_of_incompatible_type(
+    reader, by_reference, kind, other
+):
+    (v1, _), (value, _) = _same_name_types(kind)
+    writer_type = {**v1, "namespace": "v2"}
+    other = {**other, "name": "v2.Order"}
+
+    def schema(types, order):
+        fields = [
+            {"name": f"type{i}", "type": ["null", t], "default": None}
+            for i, t in enumerate(types)
+        ]
+        fields.append({"name": "order", "type": order})
+        return {"type": "record", "name": "Event", "fields": fields}
+
+    if by_reference:
+        writer_schema = schema([writer_type], ["v2.Order"])
+        reader_schema = schema([v1, other], ["v1.Order", "v2.Order"])
+    else:
+        writer_schema = schema([], [writer_type])
+        reader_schema = schema([], [v1, other])
+
+    bio = BytesIO()
+    fastavro.schemaless_writer(bio, writer_schema, {"order": ("v2.Order", value)})
+    bio.seek(0)
+    decoded = reader(bio, writer_schema, reader_schema, return_named_type=True)
+    assert decoded["order"] == ("v1.Order", value)
+
+
+@pytest.mark.parametrize(
+    "reader", [fastavro.schemaless_reader, _read_py.schemaless_reader]
+)
+@pytest.mark.parametrize("by_reference", [False, True])
+@pytest.mark.parametrize(
+    "writer_name,renamed,expected",
+    [
+        # The alias is v2.Order
+        ("v2.Order", "v2.Purchase", "v2.Purchase"),
+        ("Order", "v2.Purchase", "v1.Order"),
+        ("v3.Order", "v2.Purchase", "v1.Order"),
+        # The alias is Order, without a namespace
+        ("Order", "Purchase", "Purchase"),
+        ("v2.Order", "Purchase", "v1.Order"),
+    ],
+)
+def test_reader_union_alias_without_namespace(
+    reader, by_reference, writer_name, renamed, expected
+):
+    """An alias without a namespace is in the namespace of the reader's type"""
+    fields = [{"name": "id", "type": "long"}]
+    writer_schema = [{"type": "record", "name": writer_name, "fields": fields}]
+    types = [
+        {"type": "record", "name": "v1.Order", "fields": fields},
+        {"type": "record", "name": renamed, "aliases": ["Order"], "fields": fields},
+    ]
+    names = ["v1.Order", renamed]
+    reader_schema = {
+        "type": "record",
+        "name": "Event",
+        "fields": [
+            {"name": "first", "type": ["null", *types], "default": None},
+            {"name": "order", "type": names},
+        ],
+    }
+    if by_reference:
+        writer_schema = {
+            "type": "record",
+            "name": "Event",
+            "fields": [{"name": "order", "type": writer_schema}],
+        }
+    else:
+        reader_schema = types
+
+    data = (writer_name, {"id": 7})
+    bio = BytesIO()
+    fastavro.schemaless_writer(
+        bio, writer_schema, {"order": data} if by_reference else data
+    )
+    bio.seek(0)
+    decoded = reader(bio, writer_schema, reader_schema, return_record_name=True)
+    if by_reference:
+        decoded = decoded["order"]
+    assert decoded == (expected, {"id": 7})
+
+
+@pytest.mark.parametrize(
+    "reader", [fastavro.schemaless_reader, _read_py.schemaless_reader]
+)
+@pytest.mark.parametrize("exact", [False, True])
+def test_reader_union_ignores_alias_metadata_on_array(reader, exact):
+    (v1, v2), (_, value) = _same_name_types("record")
+    types = [v1, {"type": "array", "items": "int", "aliases": ["unused"]}]
+    if exact:
+        types.append(v2)
+
+    bio = BytesIO()
+    fastavro.schemaless_writer(bio, v2, value)
+    bio.seek(0)
+    expected = value if exact else {"id": value["id"]}
+    assert reader(bio, v2, types) == expected
+
+
 def test_evolution_bytes_and_fixed_defaults_are_bytes():
     """When schema resolution fills in a default for a ``bytes`` or ``fixed``
     field, the value should be encoded to ``bytes`` (ISO-8859-1) rather than
