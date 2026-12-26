@@ -9,6 +9,7 @@ from fastavro import parse_schema
 import pytest
 import numpy as np
 from datetime import datetime
+from uuid import uuid4
 
 schema = {
     "fields": [
@@ -301,6 +302,29 @@ def test_validator_logical():
         with pytest.raises(ValidationError):
             validate(datum, schema)
             pytest.fail(f"{datum} should not validate as {schema}")
+
+
+def test_validate_fixed_uuid():
+    schema = {
+        "type": "fixed",
+        "name": "ValidatedFixedUuid",
+        "size": 16,
+        "logicalType": "uuid",
+    }
+
+    assert validate(uuid4(), schema)
+
+
+@pytest.mark.parametrize("value", ["not-a-uuid", str(uuid4())])
+def test_validate_fixed_uuid_rejects_strings_without_raising(value):
+    schema = {
+        "type": "fixed",
+        "name": "ValidatedFixedUuidString",
+        "size": 16,
+        "logicalType": "uuid",
+    }
+
+    assert validate(value, schema, raise_errors=False) is False
 
 
 def test_validate_array():

@@ -14,6 +14,11 @@ Fastavro supports the following official logical types:
 * local-timestamp-micros
 * duration
 
+The uuid logical type can annotate an Avro ``string`` or a ``fixed`` type with
+a size of 16. The string-backed logical type uses the standard textual
+representation. The fixed-backed logical type accepts ``uuid.UUID`` or raw
+bytes and uses the 16-byte RFC-4122 layout.
+
 How to specify logical types in your schemas
 --------------------------------------------
 

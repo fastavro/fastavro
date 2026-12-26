@@ -229,6 +229,14 @@ def prepare_uuid(data, schema):
         return data
 
 
+def prepare_fixed_uuid(data, schema):
+    """Convert uuid.UUID to its 16-byte representation."""
+    if isinstance(data, uuid.UUID):
+        return data.bytes
+    else:
+        return data
+
+
 def prepare_time_millis(data, schema):
     """Convert datetime.time to int timestamp with milliseconds"""
     if isinstance(data, datetime.time):
@@ -276,6 +284,7 @@ LOGICAL_WRITERS = {
     "bytes-decimal": prepare_bytes_decimal,
     "fixed-decimal": prepare_fixed_decimal,
     "string-uuid": prepare_uuid,
+    "fixed-uuid": prepare_fixed_uuid,
     "int-time-millis": prepare_time_millis,
     "long-time-micros": prepare_time_micros,
     "fixed-duration": prepare_duration,

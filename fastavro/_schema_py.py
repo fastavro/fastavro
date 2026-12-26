@@ -74,6 +74,8 @@ def extract_logical_type(schema: Schema) -> Optional[str]:
     d_schema = schema
     rt = d_schema["type"]
     lt = d_schema.get("logicalType")
+    if rt == "fixed" and lt == "uuid" and d_schema.get("size") != 16:
+        return None
     if lt:
         # TODO: Building this string every time is going to be relatively slow.
         return f"{rt}-{lt}"
