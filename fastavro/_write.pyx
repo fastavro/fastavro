@@ -9,6 +9,7 @@
 
 from cpython cimport array
 import array
+import datetime
 import json
 import numbers
 from binascii import crc32
@@ -25,7 +26,7 @@ from ._validate_common import ValidationError
 from ._validation import _validate
 from ._read import HEADER_SCHEMA, SYNC_SIZE, MAGIC, reader
 from ._schema import extract_record_type, extract_logical_type, parse_schema
-from ._write_common import _is_appendable, _schema_for_header
+from ._write_common import DATETIME_LOGICAL_TYPES, _is_appendable, _schema_for_header
 
 CYTHON_MODULE = 1  # Tests check this to confirm whether using the Cython code.
 
@@ -328,6 +329,18 @@ cdef write_union(bytearray fo, datum, schema, dict named_schemas, fname, dict op
                         break
                 continue
 
+            # datetime is a subclass of date, so a "date" branch would accept it
+            # and drop the time of day. Leave it for the timestamp branch.
+            if (
+                isinstance(datum, datetime.datetime)
+                and extract_logical_type(candidate) == "int-date"
+                and any(
+                    extract_logical_type(other) in DATETIME_LOGICAL_TYPES
+                    for other in schema
+                )
+            ):
+                continue
+
             # A logical type conversion can raise ValueError for a datum that
             # belongs to another branch (e.g. a plain string checked against
             # an int-date branch), which just means this branch does not match.
@@ -494,7 +507,23 @@ cpdef write_data(bytearray fo, datum, schema, dict named_schemas, fname, dict op
             return write_null(fo, datum)
         elif record_type == "string":
             return write_utf8(fo, datum)
-        elif record_type == "int" or record_type == "long":
+        elif record_type == "int":
+            if isinstance(datum, numbers.Integral) and not (
+                const.INT_MIN_VALUE <= datum <= const.INT_MAX_VALUE
+            ):
+                raise ValueError(
+                    f"{fname} is <{datum}> which is out of range for "
+                    + f"int ({const.INT_MIN_VALUE} to {const.INT_MAX_VALUE})"
+                )
+            return write_long(fo, datum)
+        elif record_type == "long":
+            if isinstance(datum, numbers.Integral) and not (
+                const.LONG_MIN_VALUE <= datum <= const.LONG_MAX_VALUE
+            ):
+                raise ValueError(
+                    f"{fname} is <{datum}> which is out of range for "
+                    + f"long ({const.LONG_MIN_VALUE} to {const.LONG_MAX_VALUE})"
+                )
             return write_long(fo, datum)
         elif record_type == "float":
             return write_float(fo, datum)

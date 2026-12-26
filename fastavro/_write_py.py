@@ -5,6 +5,7 @@
 # Apache 2.0 license (http://www.apache.org/licenses/LICENSE-2.0)
 
 from abc import ABC, abstractmethod
+import datetime
 import json
 import numbers
 from io import BytesIO
@@ -16,7 +17,13 @@ import zlib
 from typing import Union, IO, Iterable, Any, Optional, Dict
 from warnings import warn
 
-from .const import NAMED_TYPES
+from .const import (
+    INT_MAX_VALUE,
+    INT_MIN_VALUE,
+    LONG_MAX_VALUE,
+    LONG_MIN_VALUE,
+    NAMED_TYPES,
+)
 from .io.binary_encoder import BinaryEncoder
 from .io.json_encoder import AvroJSONEncoder
 from ._validate_common import ValidationError
@@ -24,7 +31,7 @@ from .validation import _validate
 from .read import HEADER_SCHEMA, SYNC_SIZE, MAGIC, reader
 from .logical_writers import LOGICAL_WRITERS
 from .schema import extract_record_type, extract_logical_type, parse_schema
-from ._write_common import _is_appendable, _schema_for_header
+from ._write_common import DATETIME_LOGICAL_TYPES, _is_appendable, _schema_for_header
 from .types import Schema, NamedSchemas
 
 
@@ -41,11 +48,25 @@ def write_boolean(encoder, datum, schema, named_schemas, fname, options):
 
 def write_int(encoder, datum, schema, named_schemas, fname, options):
     """int and long values are written using variable-length, zig-zag coding."""
+    if isinstance(datum, numbers.Integral) and not (
+        INT_MIN_VALUE <= datum <= INT_MAX_VALUE
+    ):
+        raise ValueError(
+            f"{fname} is <{datum}> which is out of range for "
+            + f"int ({INT_MIN_VALUE} to {INT_MAX_VALUE})"
+        )
     encoder.write_int(datum)
 
 
 def write_long(encoder, datum, schema, named_schemas, fname, options):
     """int and long values are written using variable-length, zig-zag coding."""
+    if isinstance(datum, numbers.Integral) and not (
+        LONG_MIN_VALUE <= datum <= LONG_MAX_VALUE
+    ):
+        raise ValueError(
+            f"{fname} is <{datum}> which is out of range for "
+            + f"long ({LONG_MIN_VALUE} to {LONG_MAX_VALUE})"
+        )
     encoder.write_long(datum)
 
 
@@ -206,6 +227,18 @@ def write_union(encoder, datum, schema, named_schemas, fname, options):
                     matched_double = True
                     if not is_integral:
                         break
+                continue
+
+            # datetime is a subclass of date, so a "date" branch would accept it
+            # and drop the time of day. Leave it for the timestamp branch.
+            if (
+                isinstance(datum, datetime.datetime)
+                and extract_logical_type(candidate) == "int-date"
+                and any(
+                    extract_logical_type(other) in DATETIME_LOGICAL_TYPES
+                    for other in schema
+                )
+            ):
                 continue
 
             # A logical type conversion can raise ValueError for a datum that

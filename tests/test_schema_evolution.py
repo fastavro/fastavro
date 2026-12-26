@@ -943,6 +943,63 @@ def test_union_name_when_named_type_definition_moves_between_fields(
     assert decoded == {"first": ("Part", values[0]), "second": ("Part", values[1])}
 
 
+@pytest.mark.parametrize(
+    "reader", [fastavro.schemaless_reader, _read_py.schemaless_reader]
+)
+def test_nullable_named_schema_reference_in_reader_union(reader):
+    """A reader union reference resolves an inline writer named schema.
+
+    https://github.com/fastavro/fastavro/issues/780
+    """
+    writer_schema = {
+        "type": "record",
+        "name": "ProtocolA",
+        "namespace": "test",
+        "fields": [
+            {
+                "name": "foo",
+                "type": {
+                    "type": "record",
+                    "name": "simpleRecord",
+                    "fields": [
+                        {"name": "a", "type": "long"},
+                        {"name": "b", "type": "int"},
+                    ],
+                },
+            }
+        ],
+    }
+    reader_schema = {
+        "type": "record",
+        "name": "ProtocolA",
+        "namespace": "test",
+        "fields": [
+            {
+                "name": "bar",
+                "type": [
+                    "null",
+                    {
+                        "type": "record",
+                        "name": "simpleRecord",
+                        "fields": [
+                            {"name": "a", "type": "long"},
+                            {"name": "b", "type": "int"},
+                        ],
+                    },
+                ],
+                "default": None,
+            },
+            {"name": "foo", "type": ["null", "simpleRecord"], "default": None},
+        ],
+    }
+
+    bio = BytesIO()
+    fastavro.schemaless_writer(bio, writer_schema, {"foo": {"a": 101, "b": 1512}})
+    bio.seek(0)
+    decoded = reader(bio, writer_schema, reader_schema, return_record_name=True)
+    assert decoded == {"foo": {"a": 101, "b": 1512}, "bar": None}
+
+
 def test_evolution_bytes_and_fixed_defaults_are_bytes():
     """When schema resolution fills in a default for a ``bytes`` or ``fixed``
     field, the value should be encoded to ``bytes`` (ISO-8859-1) rather than

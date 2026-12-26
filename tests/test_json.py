@@ -1,5 +1,5 @@
 from copy import deepcopy
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 import math
 
@@ -22,6 +22,44 @@ def roundtrip(schema, records, *, reader_schema=None, writer_kwargs={}):
 
     new_records = list(reader)
     return new_records
+
+
+def test_json_reader_can_preserve_named_union_branches():
+    fields = [{"name": "id", "type": "int"}]
+    branches = [
+        "null",
+        {"type": "record", "name": "Fax", "fields": fields},
+        {"type": "record", "name": "Sms", "fields": fields},
+        {"type": "enum", "name": "Kind", "symbols": ["WORK"]},
+        {"type": "fixed", "name": "Code", "size": 1},
+    ]
+    schema = {
+        "type": "record",
+        "name": "example.Message",
+        "fields": [{"name": "contact", "type": branches}],
+    }
+    encoded = [
+        {"contact": {"example.Sms": {"id": 1}}},
+        {"contact": {"example.Fax": {"id": 1}}},
+        {"contact": {"example.Kind": "WORK"}},
+        {"contact": {"example.Code": "A"}},
+        {"contact": None},
+    ]
+    text = "\n".join(json.dumps(item) for item in encoded)
+    plain = list(json_reader(StringIO(text), schema))
+    assert plain[0] == plain[1] == {"contact": {"id": 1}}
+
+    records = list(json_reader(StringIO(text), schema, return_named_type=True))
+    assert [record["contact"] for record in records] == [
+        ("example.Sms", {"id": 1}),
+        ("example.Fax", {"id": 1}),
+        ("example.Kind", "WORK"),
+        ("example.Code", b"A"),
+        None,
+    ]
+    output = StringIO()
+    json_writer(output, schema, records)
+    assert [json.loads(line) for line in output.getvalue().splitlines()] == encoded
 
 
 @pytest.mark.parametrize("avro_type", ["float", "double"])
@@ -375,6 +413,43 @@ def test_empty_records(schema, record, count):
     assert [json.loads(line) for line in output.getvalue().splitlines()] == records
     output.seek(0)
     assert list(json_reader(output, schema)) == records
+
+
+_EMPTY = {"type": "record", "name": "Empty", "fields": []}
+
+
+@pytest.mark.parametrize(
+    "values_type, entries",
+    [
+        (_EMPTY, {"a": {}, "b": {}}),
+        (
+            {
+                "type": "record",
+                "name": "LastEmpty",
+                "fields": [
+                    {"name": "x", "type": "int"},
+                    {"name": "empty", "type": _EMPTY},
+                ],
+            },
+            {"a": {"x": 1, "empty": {}}},
+        ),
+        ({"type": "map", "values": _EMPTY}, {"a": {"b": {}}, "c": {}}),
+        (["null", _EMPTY], {"a": {}, "b": None}),
+    ],
+    ids=["empty", "empty-last-field", "map-of-empty", "union"],
+)
+def test_map_of_empty_records(values_type, entries):
+    schema = {
+        "type": "record",
+        "name": "Root",
+        "fields": [
+            {"name": "m", "type": {"type": "map", "values": values_type}},
+            {"name": "after", "type": "int"},
+        ],
+    }
+    records = [{"m": entries, "after": 7}] * 2
+
+    assert records == roundtrip(schema, records)
 
 
 def test_union_in_array():
@@ -1216,3 +1291,68 @@ def test_map_of_records_with_nested_record(inner_type, values):
     records = [{"m": entries, "after": 7}] * 2
 
     assert records == roundtrip(schema, records)
+
+
+def test_default_for_named_enum_reference():
+    schema = {
+        "type": "record",
+        "name": "Pair",
+        "fields": [
+            {
+                "name": "left",
+                "type": {"type": "enum", "name": "Color", "symbols": ["RED", "BLUE"]},
+            },
+            {"name": "right", "type": "Color", "default": "BLUE"},
+        ],
+    }
+    records = StringIO('{"left":"RED"}\n{"left":"BLUE","right":"RED"}')
+    assert list(json_reader(records, schema)) == [
+        {"left": "RED", "right": "BLUE"},
+        {"left": "BLUE", "right": "RED"},
+    ]
+
+
+@pytest.mark.parametrize("indent", [None, 2])
+@pytest.mark.parametrize("separator", ["\n", "\r\n", "\n\n", " "])
+@pytest.mark.parametrize("binary", [False, True])
+def test_json_reader_does_not_depend_on_line_breaks(indent, separator, binary):
+    """https://github.com/fastavro/fastavro/issues/778"""
+    schema = {
+        "type": "record",
+        "name": "Reading",
+        "fields": [
+            {"name": "station", "type": "string"},
+            {"name": "temps", "type": {"type": "array", "items": "int"}},
+        ],
+    }
+    records = [
+        {"station": "Zürich\n{1}", "temps": [1, -2]},
+        {"station": "", "temps": []},
+    ]
+    text = separator.join(
+        json.dumps(record, indent=indent, ensure_ascii=False) for record in records
+    )
+    text += separator
+
+    fo = BytesIO(text.encode()) if binary else StringIO(text)
+    assert list(json_reader(fo, schema)) == records
+
+
+@pytest.mark.parametrize("text", ["", "\n", " \n\n"])
+def test_json_reader_without_records(text):
+    assert list(json_reader(StringIO(text), "int")) == []
+
+
+@pytest.mark.parametrize("text", ['{"a": 1}}', '{"a": 1', '{"a": 1}\n{"a": 2},\n'])
+def test_json_reader_rejects_malformed_json(text):
+    schema = {
+        "type": "record",
+        "name": "R",
+        "fields": [{"name": "a", "type": "int"}],
+    }
+    with pytest.raises(json.JSONDecodeError):
+        json_reader(StringIO(text), schema)
+
+
+def test_json_reader_accepts_an_iterable_of_lines():
+    assert list(json_reader(iter(["1", "2"]), "int")) == [1, 2]

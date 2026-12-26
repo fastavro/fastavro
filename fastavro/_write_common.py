@@ -88,3 +88,14 @@ def _is_appendable(file_like):
             )
     else:
         return False
+
+
+# Logical types that can store a datetime.datetime without losing the time of day
+DATETIME_LOGICAL_TYPES = frozenset(
+    (
+        "long-timestamp-millis",
+        "long-timestamp-micros",
+        "long-local-timestamp-millis",
+        "long-local-timestamp-micros",
+    )
+)
