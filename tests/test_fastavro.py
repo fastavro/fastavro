@@ -3569,6 +3569,50 @@ def test_union_type_hint_allowed_under_strict_options():
             roundtrip(schema, [unknown], writer_kwargs={option: True})
 
 
+@pytest.mark.parametrize("option", ["strict", "strict_allow_default"])
+def test_union_type_hint_is_extra_on_plain_records(option):
+    """https://github.com/fastavro/fastavro/issues/949"""
+    child = {
+        "type": "record",
+        "name": "Child",
+        "fields": [{"name": "x", "type": "int"}],
+    }
+    record = {"-type": "Child", "x": 1}
+    assert roundtrip(child, [record]) == [{"x": 1}]
+    with pytest.raises(ValueError, match="record contains more fields .*?-type"):
+        roundtrip(child, [record], writer_kwargs={option: True})
+
+    # Select the parent explicitly so branch matching cannot reject the child first.
+    parent = {
+        "type": "record",
+        "name": "Parent",
+        "fields": [{"name": "child", "type": child}],
+    }
+    with pytest.raises(ValueError, match="record contains more fields .*?-type"):
+        roundtrip(
+            ["null", parent],
+            [("Parent", {"child": record})],
+            writer_kwargs={option: True},
+        )
+
+
+@pytest.mark.parametrize("kind", ["record", "error"])
+def test_union_type_hint_on_named_branch(kind):
+    schema = {
+        "type": "record",
+        "name": "Parent",
+        "fields": [
+            {"name": "first", "type": {"type": kind, "name": "Child", "fields": []}},
+            {"name": "second", "type": ["null", "Child"]},
+        ],
+    }
+    record = {"first": {}, "second": {"-type": "Child"}}
+    for option in ("strict", "strict_allow_default"):
+        assert roundtrip(schema, [record], writer_kwargs={option: True}) == [
+            {"first": {}, "second": {}}
+        ]
+
+
 def test_disable_tuple_notation_option():
     """https://github.com/fastavro/fastavro/issues/548"""
     schema = {

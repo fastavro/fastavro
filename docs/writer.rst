@@ -117,7 +117,7 @@ Would now look like this::
         }
     ]
 
-Unlike the tuple notation which can be used with any avro type in a union, this
-`-type` hint can only be used with records. However, this can be useful if you
-want to make a single record dictionary that can be used both in and out of
-unions.
+Unlike tuple notation, the ``-type`` hint applies only to records in a union.
+By default, you can reuse the same dictionary outside a union. With
+``strict=True`` or ``strict_allow_default=True``, the writer rejects ``-type``
+as an extra field unless the record itself is the selected union branch.
