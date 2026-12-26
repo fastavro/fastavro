@@ -31,7 +31,7 @@ from .validation import _validate
 from .read import HEADER_SCHEMA, SYNC_SIZE, MAGIC, reader
 from .logical_writers import LOGICAL_WRITERS
 from .schema import extract_record_type, extract_logical_type, parse_schema
-from ._write_common import DATETIME_LOGICAL_TYPES, _is_appendable
+from ._write_common import DATETIME_LOGICAL_TYPES, _is_appendable, _schema_for_header
 from .types import Schema, NamedSchemas
 
 
@@ -536,7 +536,9 @@ else:
 
 
 class GenericWriter(ABC):
-    def __init__(self, schema, metadata=None, validator=None, options={}):
+    def __init__(
+        self, schema, metadata=None, validator=None, options={}, *, new_file=False
+    ):
         self._named_schemas = {}
         self.validate_fn = _validate if validator else None
         self.metadata = metadata or {}
@@ -547,32 +549,9 @@ class GenericWriter(ABC):
         if schema is not None:
             self.schema = parse_schema(schema, self._named_schemas)
 
-        if isinstance(schema, dict):
-            schema = {
-                key: value
-                for key, value in schema.items()
-                if key not in ("__fastavro_parsed", "__named_schemas")
-            }
-        elif isinstance(schema, list):
-            schemas = []
-            for s in schema:
-                if isinstance(s, dict):
-                    schemas.append(
-                        {
-                            key: value
-                            for key, value in s.items()
-                            if key
-                            not in (
-                                "__fastavro_parsed",
-                                "__named_schemas",
-                            )
-                        }
-                    )
-                else:
-                    schemas.append(s)
-            schema = schemas
-
-        self.metadata["avro.schema"] = json.dumps(schema)
+        self.metadata["avro.schema"] = json.dumps(
+            _schema_for_header(schema, self._named_schemas if new_file else None)
+        )
 
     @abstractmethod
     def write(self, record):
@@ -596,19 +575,19 @@ class Writer(GenericWriter):
         compression_level: Optional[int] = None,
         options: Dict[str, bool] = {},
     ):
-        super().__init__(schema, metadata, validator, options)
-
-        self.metadata["avro.codec"] = codec
         if isinstance(fo, BinaryEncoder):
             self.encoder = fo
         else:
             self.encoder = BinaryEncoder(fo)
+        appendable = _is_appendable(self.encoder._fo)
+        super().__init__(schema, metadata, validator, options, new_file=not appendable)
+        self.metadata["avro.codec"] = codec
         self.io = BinaryEncoder(BytesIO())
         self.block_count = 0
         self.sync_interval = sync_interval
         self.compression_level = compression_level
 
-        if _is_appendable(self.encoder._fo):
+        if appendable:
             # Seed to the beginning to read the header
             self.encoder._fo.seek(0)
             avro_reader = reader(self.encoder._fo)

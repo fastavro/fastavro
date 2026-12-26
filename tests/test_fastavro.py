@@ -1,4 +1,5 @@
 from io import BytesIO, StringIO
+import json
 import math
 import fastavro
 from fastavro.io.binary_decoder import BinaryDecoder
@@ -1919,6 +1920,98 @@ def test_writer_schema_always_read():
 
     # This should not raise a KeyError
     fastavro.reader(file)
+
+
+def test_container_persists_external_named_schema():
+    child = {"type": "record", "name": "Child", "fields": []}
+    parent = {
+        "type": "record",
+        "name": "Parent",
+        "fields": [{"name": "child", "type": "Child"}],
+    }
+    named_schemas = {}
+    fastavro.parse_schema(child, named_schemas)
+    schema = fastavro.parse_schema(parent, named_schemas)
+    record = {"child": {}}
+
+    stream = BytesIO()
+    fastavro.writer(stream, schema, [record])
+    stream.seek(0)
+    reader = fastavro.reader(stream)
+    assert list(reader) == [record]
+    assert json.loads(reader.metadata["avro.schema"]) == {
+        **parent,
+        "fields": [{"name": "child", "type": child}],
+    }
+
+    fastavro.writer(stream, None, [record])
+    stream.seek(0)
+    assert list(fastavro.reader(stream)) == [record, record]
+
+
+def test_container_defines_shared_and_recursive_types_once():
+    cat = {
+        "type": "record",
+        "name": "pets.Cat",
+        "fields": [{"name": "kitten", "type": ["null", "Cat"], "default": None}],
+    }
+    child = {
+        "type": "record",
+        "name": "family.Child",
+        "fields": [{"name": "cat", "type": "pets.Cat"}],
+    }
+    parent = {
+        "type": "record",
+        "name": "family.Parent",
+        "fields": [
+            {"name": "children", "type": {"type": "array", "items": "Child"}},
+            {"name": "cats", "type": {"type": "map", "values": "pets.Cat"}},
+        ],
+    }
+    named_schemas = {}
+    for schema in (cat, child):
+        fastavro.parse_schema(schema, named_schemas)
+    parsed = fastavro.parse_schema(["null", parent, child], named_schemas)
+    original = copy.deepcopy(parsed)
+    record = {
+        "children": [{"cat": {"kitten": None}}],
+        "cats": {"Tom": {"kitten": None}},
+    }
+
+    stream = BytesIO()
+    fastavro.writer(stream, parsed, [record])
+    stream.seek(0)
+    reader = fastavro.reader(stream)
+    assert list(reader) == [record]
+    _, header_parent, header_child = json.loads(reader.metadata["avro.schema"])
+    assert header_child == "family.Child"
+    items = header_parent["fields"][0]["type"]["items"]
+    assert items["name"] == header_child
+    header_cat = items["fields"][0]["type"]
+    assert header_cat["name"] == "pets.Cat"
+    assert header_cat["fields"][0]["type"] == ["null", "pets.Cat"]
+    assert header_parent["fields"][1]["type"]["values"] == "pets.Cat"
+    assert parsed == original
+
+
+def test_container_external_reference_in_null_namespace():
+    named_schemas = {}
+    child = {"type": "fixed", "name": "Id", "size": 2}
+    fastavro.parse_schema(child, named_schemas)
+    inner = {
+        "type": "record",
+        "name": "Inner",
+        "namespace": "",
+        "fields": [{"name": "id", "type": "Id"}],
+    }
+    parent = {
+        "type": "record",
+        "name": "example.Parent",
+        "fields": [{"name": "inner", "type": inner}],
+    }
+    parsed = fastavro.parse_schema(parent, named_schemas)
+    record = {"inner": {"id": b"ab"}}
+    assert roundtrip(parsed, [record]) == [record]
 
 
 def test_hint_is_not_written_to_the_file():
