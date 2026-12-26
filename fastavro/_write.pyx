@@ -416,10 +416,10 @@ cdef write_union(bytearray fo, datum, schema, dict named_schemas, fname, dict op
 
     # write data
     write_long(fo, index)
-    write_data(fo, datum, schema[index], named_schemas, fname, options)
+    write_data(fo, datum, schema[index], named_schemas, fname, options, True)
 
 
-cdef write_record(bytearray fo, object datum, dict schema, dict named_schemas, dict options):
+cdef write_record(bytearray fo, object datum, dict schema, dict named_schemas, dict options, bint union_branch):
     """A record is encoded by encoding the values of its fields in the order
     that they are declared. In other words, a record is encoded as just the
     concatenation of the encodings of its fields.  Field values are encoded per
@@ -429,10 +429,9 @@ cdef write_record(bytearray fo, object datum, dict schema, dict named_schemas, d
     cdef dict d_datum
     fields = schema["fields"]
 
-    # "-type" is the documented union-branch hint, not a field. The
-    # validation module already treats it as reserved rather than as data,
-    # so the strict writers must not report it as an extra field.
-    extras = set(datum) - set(field["name"] for field in fields) - {"-type"}
+    extras = set(datum) - set(field["name"] for field in fields)
+    if union_branch:
+        extras.discard("-type")
     if (options.get("strict") or options.get("strict_allow_default")) and extras:
         raise ValueError(
             f'record contains more fields than the schema specifies: {", ".join(extras)}'
@@ -481,7 +480,7 @@ cdef write_record(bytearray fo, object datum, dict schema, dict named_schemas, d
             write_data(fo, d_datum_value, field_type, named_schemas, name, options)
 
 
-cpdef write_data(bytearray fo, datum, schema, dict named_schemas, fname, dict options):
+cpdef write_data(bytearray fo, datum, schema, dict named_schemas, fname, dict options, bint union_branch=False):
     """Write a datum of data to output stream.
 
     Parameters
@@ -550,10 +549,10 @@ cpdef write_data(bytearray fo, datum, schema, dict named_schemas, fname, dict op
         elif record_type == "union" or record_type == "error_union":
             return write_union(fo, datum, schema, named_schemas, fname, options)
         elif record_type == "record" or record_type == "error":
-            return write_record(fo, datum, schema, named_schemas, options)
+            return write_record(fo, datum, schema, named_schemas, options, union_branch)
         else:
             return write_data(
-                fo, datum, named_schemas[record_type], named_schemas, fname, options
+                fo, datum, named_schemas[record_type], named_schemas, fname, options, union_branch
             )
     except TypeError as ex:
         if fname:

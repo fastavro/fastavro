@@ -313,18 +313,21 @@ def write_union(encoder, datum, schema, named_schemas, fname, options):
     # write data
     # TODO: There should be a way to give just the index
     encoder.write_index(index, schema[index])
-    write_data(encoder, datum, schema[index], named_schemas, fname, options)
+    write_data(
+        encoder, datum, schema[index], named_schemas, fname, options, union_branch=True
+    )
 
 
-def write_record(encoder, datum, schema, named_schemas, fname, options):
+def write_record(
+    encoder, datum, schema, named_schemas, fname, options, union_branch=False
+):
     """A record is encoded by encoding the values of its fields in the order
     that they are declared. In other words, a record is encoded as just the
     concatenation of the encodings of its fields.  Field values are encoded per
     their schema."""
-    # "-type" is the documented union-branch hint, not a field. The
-    # validation module already treats it as reserved rather than as data,
-    # so the strict writers must not report it as an extra field.
-    extras = set(datum) - set(field["name"] for field in schema["fields"]) - {"-type"}
+    extras = set(datum) - set(field["name"] for field in schema["fields"])
+    if union_branch:
+        extras.discard("-type")
     if (options.get("strict") or options.get("strict_allow_default")) and extras:
         raise ValueError(
             f'record contains more fields than the schema specifies: {", ".join(extras)}'
@@ -375,7 +378,9 @@ WRITERS = {
 }
 
 
-def write_data(encoder, datum, schema, named_schemas, fname, options):
+def write_data(
+    encoder, datum, schema, named_schemas, fname, options, union_branch=False
+):
     """Write a datum of data to output stream.
 
     Parameters
@@ -400,6 +405,10 @@ def write_data(encoder, datum, schema, named_schemas, fname, options):
             if prepare:
                 datum = prepare(datum, schema)
         try:
+            if fn is write_record:
+                return fn(
+                    encoder, datum, schema, named_schemas, fname, options, union_branch
+                )
             return fn(encoder, datum, schema, named_schemas, fname, options)
         except TypeError as ex:
             if fname:
@@ -407,7 +416,13 @@ def write_data(encoder, datum, schema, named_schemas, fname, options):
             raise
     else:
         return write_data(
-            encoder, datum, named_schemas[record_type], named_schemas, "", options
+            encoder,
+            datum,
+            named_schemas[record_type],
+            named_schemas,
+            "",
+            options,
+            union_branch,
         )
 
 
