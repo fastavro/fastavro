@@ -75,6 +75,58 @@ def match_types(writer_type, reader_type, named_schemas):
     return False
 
 
+def _full_aliases(schema):
+    """An alias without a namespace is in the namespace of the type"""
+    namespace = schema["name"].rpartition(".")[0]
+    return [
+        f"{namespace}.{alias}" if namespace and "." not in alias else alias
+        for alias in schema["aliases"]
+    ]
+
+
+def _match_union_branch(w_schema, r_union, named_schemas):
+    """Return the branch of the reader's union that the writer's schema should
+    be resolved against, or None if no branch matches.
+
+    Named types match by their unqualified name, so more than one branch can
+    match, e.g. ``v1.Order`` and ``v2.Order``. In that case the branch that has
+    the full name of the writer's type as its name or as an alias is used, if it
+    is the same kind of type. Otherwise it is the first match.
+    """
+    for index, first_match in enumerate(r_union):
+        if match_types(w_schema, first_match, named_schemas):
+            break
+    else:
+        return None
+
+    if index == len(r_union) - 1 or not named_schemas:
+        return first_match
+
+    if isinstance(w_schema, str):
+        if w_schema in AVRO_TYPES:
+            return first_match
+        w_schema = named_schemas["writer"].get(w_schema)
+    if w_schema is None or w_schema["type"] not in NAMED_TYPES:
+        return first_match
+
+    w_name = w_schema["name"]
+    for schema in r_union[index:]:
+        r_schema = schema
+        if isinstance(schema, str):
+            r_schema = named_schemas["reader"].get(schema)
+        if (
+            r_schema is not None
+            and r_schema["type"] == w_schema["type"]
+            and (
+                r_schema.get("name") == w_name
+                or ("aliases" in r_schema and w_name in _full_aliases(r_schema))
+            )
+            and r_schema.get("size") == w_schema.get("size")
+        ):
+            return schema
+    return first_match
+
+
 def match_schemas(w_schema, r_schema, named_schemas, raise_on_error=True):
     if isinstance(w_schema, list):
         # If the writer is a union, checks will happen in read_union after the
@@ -83,28 +135,20 @@ def match_schemas(w_schema, r_schema, named_schemas, raise_on_error=True):
     elif isinstance(r_schema, list):
         # If the reader is a union, ensure one of the new schemas is the same
         # as the writer
-        for schema in r_schema:
-            if match_types(w_schema, schema, named_schemas):
-                # A reader union can refer to a named schema defined in a
-                # different branch.  Resolve that reference here when the
-                # writer branch is inline so record/enum/fixed readers receive
-                # the schema object they expect.
-                if (
-                    isinstance(w_schema, dict)
-                    and isinstance(schema, str)
-                    and schema not in AVRO_TYPES
-                    and named_schemas
-                    and "reader" in named_schemas
-                ):
-                    return named_schemas["reader"].get(schema, schema)
-                return schema
+        schema = _match_union_branch(w_schema, r_schema, named_schemas)
+        if schema is not None:
+            if isinstance(w_schema, dict) != isinstance(schema, dict):
+                # One of them can refer to a named schema that the other one
+                # defines inline. Match them again to get the reader's schema
+                # in the form that the writer's schema needs.
+                return match_schemas(w_schema, schema, named_schemas, raise_on_error)
+            return schema
+        elif raise_on_error:
+            raise SchemaResolutionError(
+                f"Schema mismatch: {w_schema} is not {r_schema}"
+            )
         else:
-            if raise_on_error:
-                raise SchemaResolutionError(
-                    f"Schema mismatch: {w_schema} is not {r_schema}"
-                )
-            else:
-                return None
+            return None
     else:
         # Check for dicts as primitive types are just strings
         if isinstance(w_schema, dict):
@@ -466,21 +510,20 @@ def read_union(
                     f"schema mismatch: {writer_schema} not found in {reader_schema}"
                 )
         else:
-            for schema in reader_schema:
-                if match_types(idx_schema, schema, named_schemas):
-                    idx_reader_schema = schema
-                    result = read_data(
-                        decoder,
-                        idx_schema,
-                        named_schemas,
-                        schema,
-                        options,
-                    )
-                    break
-            else:
+            idx_reader_schema = _match_union_branch(
+                idx_schema, reader_schema, named_schemas
+            )
+            if idx_reader_schema is None:
                 raise SchemaResolutionError(
                     f"schema mismatch: {writer_schema} not found in {reader_schema}"
                 )
+            result = read_data(
+                decoder,
+                idx_schema,
+                named_schemas,
+                idx_reader_schema,
+                options,
+            )
     else:
         result = read_data(decoder, idx_schema, named_schemas, None, options)
 
