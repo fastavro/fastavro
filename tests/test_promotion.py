@@ -132,3 +132,20 @@ def test_reader_union_prefers_the_writer_type_to_a_promotion(
 
     assert result == value
     assert type(result) is type(value)
+
+
+@pytest.mark.parametrize("writer_type", ["long", ["null", "long"]])
+def test_reader_union_still_promotes_when_writer_type_is_absent(writer_type):
+    def record(field_type):
+        return {
+            "type": "record",
+            "name": "test_promotes_when_absent",
+            "fields": [{"name": "v", "type": field_type}],
+        }
+
+    result = roundtrip(
+        {"v": 9007199254740993}, record(writer_type), record(["double", "null"])
+    )["v"]
+
+    assert result == 9007199254740992.0
+    assert isinstance(result, float)
