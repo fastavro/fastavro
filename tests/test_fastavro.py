@@ -942,6 +942,33 @@ def test_writer_class_split_files(tmpdir):
     assert interim_record_counts == new_interim_record_counts
 
 
+@pytest.mark.parametrize(
+    "datum,branch_is_record",
+    [
+        ({"f0": "", "f1": "A"}, True),
+        ({"f0": "", "f1": "A", "f2": "B"}, False),
+        ({"f0": ""}, False),
+    ],
+)
+def test_union_map_does_not_override_exactly_matching_record(datum, branch_is_record):
+    record = {
+        "type": "record",
+        "name": "R",
+        "fields": [
+            {"name": "f0", "type": "string"},
+            {"name": "f1", "type": "string", "default": ""},
+        ],
+    }
+    schema = [record, {"type": "map", "values": "string"}]
+    new_file = BytesIO()
+    fastavro.schemaless_writer(new_file, schema, datum)
+
+    # The first byte is the zero-based branch index, zigzag encoded
+    assert new_file.getvalue()[0] == (0 if branch_is_record else 2)
+    new_file.seek(0)
+    assert fastavro.schemaless_reader(new_file, schema) == datum
+
+
 def test_union_records():
     #
     schema = {
