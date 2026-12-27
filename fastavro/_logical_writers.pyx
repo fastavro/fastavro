@@ -243,6 +243,10 @@ cpdef prepare_fixed_decimal(object data, schema):
 cpdef prepare_uuid(object data, schema):
     if isinstance(data, uuid.UUID):
         return str(data)
+    elif isinstance(data, str):
+        # Raises a ValueError for strings that the reader could not parse
+        uuid.UUID(data)
+        return data
     else:
         return data
 

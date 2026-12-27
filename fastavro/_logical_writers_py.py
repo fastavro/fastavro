@@ -225,6 +225,10 @@ def prepare_uuid(data, schema):
     """
     if isinstance(data, uuid.UUID):
         return str(data)
+    elif isinstance(data, str):
+        # Raises a ValueError for strings that the reader could not parse
+        uuid.UUID(data)
+        return data
     else:
         return data
 
