@@ -1,5 +1,6 @@
 from io import BytesIO
 import fastavro
+import pytest
 
 
 def roundtrip(record, writer_schema, reader_schema):
@@ -105,3 +106,29 @@ def test_bytes_promotion():
 
     result = roundtrip(b"foo", bytes_schema, string_schema)
     assert result == "foo"
+
+
+@pytest.mark.parametrize(
+    "writer_type,reader_union,value",
+    [
+        (["string", "bytes"], ["string", "bytes"], b"\xff"),
+        (["bytes", "string"], ["bytes", "string"], "ab"),
+        (["null", "long"], ["null", "float", "long"], 2**53 + 1),
+        ("int", ["double", "int"], 1),
+        ("bytes", ["string", {"type": "bytes"}], b"\xff"),
+    ],
+)
+def test_reader_union_prefers_the_writer_type_to_a_promotion(
+    writer_type, reader_union, value
+):
+    def record(field_type):
+        return {
+            "type": "record",
+            "name": "test_prefers_writer_type",
+            "fields": [{"name": "v", "type": field_type}],
+        }
+
+    result = roundtrip({"v": value}, record(writer_type), record(reader_union))["v"]
+
+    assert result == value
+    assert type(result) is type(value)
