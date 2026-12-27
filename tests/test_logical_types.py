@@ -1,7 +1,7 @@
 import io
 
 import fastavro
-from fastavro import _logical_writers_py
+from fastavro import _logical_writers_py, _write_py
 from fastavro.__main__ import CleanJSONEncoder
 import json
 import pytest
@@ -695,3 +695,40 @@ def test_duration_zero():
     data = {"since": datetime.timedelta(0)}
     binary = serialize(duration_schema, data)
     assert deserialize(duration_schema, binary) == data
+
+
+uuid_schema = {"type": "string", "logicalType": "uuid"}
+invalid_uuid = "04a8a52b-6149-4831-b75f-b9a451e2d3ZZ"
+
+
+@pytest.mark.parametrize(
+    "writer", [fastavro.schemaless_writer, _write_py.schemaless_writer]
+)
+def test_invalid_uuid_string_is_not_written(writer):
+    """https://github.com/fastavro/fastavro/issues/838"""
+    with pytest.raises(
+        ValueError, match="badly formed hexadecimal UUID string|invalid literal"
+    ):
+        writer(BytesIO(), uuid_schema, invalid_uuid)
+
+
+@pytest.mark.parametrize(
+    "writer", [fastavro.schemaless_writer, _write_py.schemaless_writer]
+)
+def test_valid_uuid_string_is_written_unchanged(writer):
+    value = uuid4()
+    bio = BytesIO()
+    writer(bio, uuid_schema, str(value))
+    bio.seek(0)
+    assert fastavro.schemaless_reader(bio, uuid_schema) == value
+
+
+@pytest.mark.parametrize(
+    "writer", [fastavro.schemaless_writer, _write_py.schemaless_writer]
+)
+def test_union_skips_uuid_branch_for_invalid_uuid(writer):
+    schema = [uuid_schema, "string"]
+    bio = BytesIO()
+    writer(bio, schema, invalid_uuid)
+    bio.seek(0)
+    assert fastavro.schemaless_reader(bio, schema) == invalid_uuid
