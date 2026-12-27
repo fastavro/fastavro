@@ -167,7 +167,14 @@ def match_schemas(w_schema, r_schema, named_schemas, raise_on_error=True):
             if match_types(w_schema["items"], r_schema["items"], named_schemas):
                 return r_schema
         elif w_type in NAMED_TYPES and r_type in NAMED_TYPES:
-            if w_type == r_type == "fixed" and w_schema["size"] != r_schema["size"]:
+            if w_type != r_type:
+                if raise_on_error:
+                    raise SchemaResolutionError(
+                        f"Schema mismatch: {w_schema} is not {r_schema}"
+                    )
+                else:
+                    return None
+            if w_type == "fixed" and w_schema["size"] != r_schema["size"]:
                 if raise_on_error:
                     raise SchemaResolutionError(
                         f"Schema mismatch: {w_schema} size is different than {r_schema} size"

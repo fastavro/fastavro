@@ -1384,3 +1384,28 @@ def test_evolution_float_and_double_defaults_are_floats(reader):
     assert decoded["arr"][1] == 2.0
     assert isinstance(decoded["arr"][1], float)
     assert decoded["name"] == "NaN"
+
+
+@pytest.mark.parametrize(
+    "reader", [fastavro.read.schemaless_reader, fastavro._read_py.schemaless_reader]
+)
+def test_schema_mismatch_different_named_kinds(reader):
+    fixed_schema = {"type": "fixed", "name": "Foo", "size": 4}
+    enum_schema = {"type": "enum", "name": "Foo", "symbols": ["A", "B"]}
+    record_schema = {
+        "type": "record",
+        "name": "Foo",
+        "fields": [{"name": "x", "type": "int"}],
+    }
+
+    cases = [
+        (fixed_schema, enum_schema, b"1234"),
+        (enum_schema, fixed_schema, "A"),
+        (record_schema, fixed_schema, {"x": 1}),
+    ]
+    for w_schema, r_schema, datum in cases:
+        with BytesIO() as bio:
+            fastavro.schemaless_writer(bio, w_schema, datum)
+            bio.seek(0)
+            with pytest.raises(SchemaResolutionError):
+                reader(bio, w_schema, r_schema)
