@@ -33,6 +33,7 @@ from ._read_common import (
     SYNC_SIZE,
     HEADER_SCHEMA,
     missing_codec_lib,
+    reader_union_candidates,
 )
 from .const import NAMED_TYPES, AVRO_TYPES
 
@@ -93,6 +94,7 @@ def _match_union_branch(w_schema, r_union, named_schemas):
     the full name of the writer's type as its name or as an alias is used, if it
     is the same kind of type. Otherwise it is the first match.
     """
+    r_union = reader_union_candidates(w_schema, r_union)
     for index, first_match in enumerate(r_union):
         if match_types(w_schema, first_match, named_schemas):
             break
