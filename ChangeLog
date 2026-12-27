@@ -1,3 +1,6 @@
+Unreleased
+* Prefer exact writer type over promotion in reader union resolution (matching Avro Java resolver; affects unions like `["double", "long"]`)
+
 2026-12-02 version 1.14.0
 * Trailing byes in deflate (zlib) encoded blocks (@pgold)
 * Count scale digits in the decimal precision check (@Shaisolaris)
