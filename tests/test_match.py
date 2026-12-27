@@ -92,6 +92,22 @@ def test_match_schemas_raises_exception(writer, reader):
     assert str(err.value) == error_msg
 
 
+@pytest.mark.parametrize("match_schemas_fn", MATCH_SCHEMAS_FNS)
+def test_reader_union_promotes_array_items(match_schemas_fn):
+    writer = {"type": "array", "items": "int"}
+    first = {"type": "array", "items": "long"}
+    assert match_schemas_fn(writer, [first, "null"], _default_named_schemas()) == first
+
+
+@pytest.mark.parametrize("match_schemas_fn", MATCH_SCHEMAS_FNS)
+def test_reader_union_no_match(match_schemas_fn):
+    reader = ["null", "string"]
+    named_schemas = _default_named_schemas()
+    assert match_schemas_fn("int", reader, named_schemas, raise_on_error=False) is None
+    with pytest.raises(SchemaResolutionError):
+        match_schemas_fn("int", reader, named_schemas)
+
+
 @pytest.mark.parametrize(
     "writer,reader,named_schemas,expected",
     [
