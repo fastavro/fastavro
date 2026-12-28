@@ -4259,3 +4259,20 @@ def test_union_datetime_still_written_as_date_without_timestamp(other_branch):
     value = datetime.datetime(2026, 3, 4, 15, 30, 45)
 
     assert roundtrip(schema, [value]) == [value.date()]
+
+
+def test_recursion_error():
+    schema = fastavro.parse_schema(
+        {
+            "type": "record",
+            "name": "Node",
+            "fields": [{"name": "next", "type": ["null", "Node"]}],
+        }
+    )
+    with pytest.raises(RecursionError):
+        for depth in (5_000, 200_000):
+            data = (
+                b"\x02" * depth + b"\x00"
+            )  # "next is a Node", depth times, then "next is null"
+            fastavro.schemaless_reader(BytesIO(data), schema, None)
+            print("read", depth, "levels from", len(data), "bytes", flush=True)

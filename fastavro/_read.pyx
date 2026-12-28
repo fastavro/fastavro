@@ -35,6 +35,10 @@ from ._read_common import (
 )
 from .const import NAMED_TYPES, AVRO_TYPES
 
+cdef extern from "Python.h":
+    int Py_EnterRecursiveCall(const char *where) except -1
+    void Py_LeaveRecursiveCall()
+
 CYTHON_MODULE = 1  # Tests check this to confirm whether using the Cython code.
 
 decimal_context = Context()
@@ -444,6 +448,7 @@ cpdef read_array(
     named_schemas,
     reader_schema=None,
     options={},
+    depth=0,
 ):
     """Arrays are encoded as a series of blocks.
 
@@ -477,6 +482,7 @@ cpdef read_array(
                     named_schemas,
                     reader_schema["items"],
                     options,
+                    depth,
                 ))
         else:
             for i in range(block_count):
@@ -486,6 +492,7 @@ cpdef read_array(
                     named_schemas,
                     None,
                     options,
+                    depth,
                 ))
         block_count = read_long(fo)
 
@@ -525,6 +532,7 @@ cpdef read_map(
     named_schemas,
     reader_schema=None,
     options={},
+    depth=0,
 ):
     """Maps are encoded as a series of blocks.
 
@@ -558,6 +566,7 @@ cpdef read_map(
                     named_schemas,
                     reader_schema["values"],
                     options,
+                    depth,
                 )
         else:
             for i in range(block_count):
@@ -568,6 +577,7 @@ cpdef read_map(
                     named_schemas,
                     None,
                     options,
+                    depth,
                 )
         block_count = read_long(fo)
 
@@ -622,7 +632,8 @@ cpdef read_union(
     writer_schema,
     named_schemas,
     reader_schema=None,
-    options={}
+    options={},
+    depth=0,
 ):
     """A union is encoded by first writing a long value indicating the
     zero-based position within the union of the schema of its value.
@@ -644,6 +655,7 @@ cpdef read_union(
                     named_schemas,
                     reader_schema,
                     options,
+                    depth,
                 )
             else:
                 raise SchemaResolutionError(
@@ -663,9 +675,10 @@ cpdef read_union(
                 named_schemas,
                 idx_reader_schema,
                 options,
+                depth,
             )
     else:
-        result = _read_data(fo, idx_schema, named_schemas, None, options)
+        result = _read_data(fo, idx_schema, named_schemas, None, options, depth)
 
     return_record_name_override = options.get("return_record_name_override")
     return_record_name = options.get("return_record_name")
@@ -761,6 +774,7 @@ cpdef read_record(
     named_schemas,
     reader_schema=None,
     options={},
+    depth=0,
 ):
     """A record is encoded by encoding the values of its fields in the order
     that they are declared. In other words, a record is encoded as just the
@@ -789,6 +803,7 @@ cpdef read_record(
                 named_schemas,
                 None,
                 options,
+                depth,
             )
     else:
         readers_field_dict = {}
@@ -811,6 +826,7 @@ cpdef read_record(
                     named_schemas,
                     readers_field["type"],
                     options,
+                    depth,
                 )
                 del readers_field_dict[readers_field_name]
             else:
@@ -855,9 +871,13 @@ cpdef _read_data(
     named_schemas,
     reader_schema=None,
     options={},
+    depth=0,
 ):
     """Read data from file object according to schema."""
-
+    if depth > 200:
+        raise RecursionError("Maximum fastavro reader recursion depth of 200 exceeded")
+    else:
+        depth += 1
     record_type = extract_record_type(writer_schema)
 
     if reader_schema:
@@ -867,6 +887,7 @@ cpdef _read_data(
             named_schemas,
         )
 
+    Py_EnterRecursiveCall(" while reading Avro data")
     try:
         if record_type == "null":
             data = read_null(fo)
@@ -893,6 +914,7 @@ cpdef _read_data(
                 named_schemas,
                 reader_schema,
                 options,
+                depth,
             )
         elif record_type == "map":
             data = read_map(
@@ -901,6 +923,7 @@ cpdef _read_data(
                 named_schemas,
                 reader_schema,
                 options,
+                depth,
             )
         elif record_type == "union" or record_type == "error_union":
             data = read_union(
@@ -909,6 +932,7 @@ cpdef _read_data(
                 named_schemas,
                 reader_schema,
                 options,
+                depth,
             )
         elif record_type == "record" or record_type == "error":
             data = read_record(
@@ -917,6 +941,7 @@ cpdef _read_data(
                 named_schemas,
                 reader_schema,
                 options,
+                depth,
             )
         else:
             return _read_data(
@@ -925,9 +950,12 @@ cpdef _read_data(
                 named_schemas,
                 named_schemas["reader"].get(reader_schema),
                 options,
+                depth,
             )
     except ReadError:
         raise EOFError(f"cannot read {record_type} from {fo}")
+    finally:
+        Py_LeaveRecursiveCall()
 
     if "logicalType" in writer_schema:
         logical_type = extract_logical_type(writer_schema)
@@ -1111,6 +1139,7 @@ def _iter_avro_records(
                 named_schemas,
                 reader_schema,
                 options,
+                depth=0,
             )
 
         skip_sync(fo, sync_marker)
@@ -1181,6 +1210,7 @@ class Block:
                 self._named_schemas,
                 self.reader_schema,
                 self.options,
+                depth=0,
             )
 
     def __str__(self):
@@ -1195,7 +1225,7 @@ class file_reader:
         self.fo = fo
         self.options = options
         try:
-            self._header = _read_data(self.fo, HEADER_SCHEMA, {}, None, self.options)
+            self._header = _read_data(self.fo, HEADER_SCHEMA, {}, None, self.options, depth=0)
         except EOFError:
             raise ValueError("cannot read header - is it an avro file?")
 
@@ -1341,6 +1371,7 @@ cpdef schemaless_reader(
         named_schemas,
         reader_schema,
         options,
+        depth=0,
     )
 
 
