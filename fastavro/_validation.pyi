@@ -8,10 +8,14 @@ def validate(
     field: str = ...,
     raise_errors: bool = ...,
     strict: bool = ...,
+    disable_tuple_notation: bool = ...,
+    fail_fast: bool = ...,
 ) -> bool: ...
 def validate_many(
     records: Iterable[Any],
     schema: Schema,
     raise_errors: bool = ...,
     strict: bool = ...,
+    disable_tuple_notation: bool = ...,
+    fail_fast: bool = ...,
 ) -> bool: ...
