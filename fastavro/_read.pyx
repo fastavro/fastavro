@@ -499,7 +499,7 @@ cpdef read_array(
     return read_items
 
 
-cpdef skip_array(fo, writer_schema, named_schemas):
+cpdef skip_array(fo, writer_schema, named_schemas, depth=0):
     """Arrays are encoded as a series of blocks.
 
     Each block consists of a long count value, followed by that many array
@@ -521,7 +521,7 @@ cpdef skip_array(fo, writer_schema, named_schemas):
             fo.read(block_size)
         else:
             for i in range(block_count):
-                _skip_data(fo, writer_schema["items"], named_schemas)
+                _skip_data(fo, writer_schema["items"], named_schemas, depth)
 
         block_count = read_long(fo)
 
@@ -584,7 +584,7 @@ cpdef read_map(
     return read_items
 
 
-cpdef skip_map(fo, writer_schema, named_schemas):
+cpdef skip_map(fo, writer_schema, named_schemas, depth=0):
     """Maps are encoded as a series of blocks.
 
     Each block consists of a long count value, followed by that many key/value
@@ -606,7 +606,7 @@ cpdef skip_map(fo, writer_schema, named_schemas):
         else:
             for i in range(block_count):
                 skip_utf8(fo)
-                _skip_data(fo, writer_schema["values"], named_schemas)
+                _skip_data(fo, writer_schema["values"], named_schemas, depth)
 
         block_count = read_long(fo)
 
@@ -706,7 +706,7 @@ cpdef read_union(
         return result
 
 
-cpdef skip_union(fo, writer_schema, named_schemas):
+cpdef skip_union(fo, writer_schema, named_schemas, depth=0):
     """A union is encoded by first writing a long value indicating the
     zero-based position within the union of the schema of its value.
 
@@ -714,7 +714,7 @@ cpdef skip_union(fo, writer_schema, named_schemas):
     """
     # schema resolution
     index = read_long(fo)
-    _skip_data(fo, writer_schema[index], named_schemas)
+    _skip_data(fo, writer_schema[index], named_schemas, depth)
 
 
 cpdef _read_default_value(schema, default, named_schemas):
@@ -830,7 +830,7 @@ cpdef read_record(
                 )
                 del readers_field_dict[readers_field_name]
             else:
-                _skip_data(fo, field["type"], named_schemas)
+                _skip_data(fo, field["type"], named_schemas, depth)
 
         # fill in default values
         for f_name, field in readers_field_dict.items():
@@ -845,9 +845,9 @@ cpdef read_record(
     return record
 
 
-cpdef skip_record(fo, writer_schema, named_schemas):
+cpdef skip_record(fo, writer_schema, named_schemas, depth=0):
     for field in writer_schema["fields"]:
-        _skip_data(fo, field["type"], named_schemas)
+        _skip_data(fo, field["type"], named_schemas, depth)
 
 
 cpdef maybe_promote(data, writer_type, reader_type):
@@ -977,7 +977,12 @@ cpdef _skip_data(
     fo,
     writer_schema,
     named_schemas,
+    depth=0,
 ):
+    if depth > 200:
+        raise RecursionError("Maximum fastavro reader recursion depth of 200 exceeded")
+    else:
+        depth += 1
     record_type = extract_record_type(writer_schema)
 
     if record_type == "null":
@@ -999,15 +1004,15 @@ cpdef _skip_data(
     elif record_type == "enum":
         skip_enum(fo)
     elif record_type == "array":
-        skip_array(fo, writer_schema, named_schemas)
+        skip_array(fo, writer_schema, named_schemas, depth)
     elif record_type == "map":
-        skip_map(fo, writer_schema, named_schemas)
+        skip_map(fo, writer_schema, named_schemas, depth)
     elif record_type == "union" or record_type == "error_union":
-        skip_union(fo, writer_schema, named_schemas)
+        skip_union(fo, writer_schema, named_schemas, depth)
     elif record_type == "record" or record_type == "error":
-        skip_record(fo, writer_schema, named_schemas)
+        skip_record(fo, writer_schema, named_schemas, depth)
     else:
-        _skip_data(fo, named_schemas["writer"][record_type], named_schemas)
+        _skip_data(fo, named_schemas["writer"][record_type], named_schemas, depth)
 
 
 cpdef skip_sync(fo, sync_marker):
