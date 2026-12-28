@@ -253,6 +253,38 @@ def test_decimal_fixed_accommodates_precision():
         parse_schema(schema)
 
 
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "bytes", "logicalType": "decimal"},
+        {"type": "bytes", "logicalType": "decimal", "precision": 0},
+        {"type": "bytes", "logicalType": "decimal", "precision": True},
+        {
+            "type": "bytes",
+            "logicalType": "decimal",
+            "precision": 5,
+            "scale": True,
+        },
+    ],
+)
+def test_decimal_precision_is_required(schema):
+    with pytest.raises(
+        SchemaParseException,
+        match="decimal (precision|scale) must be a positive integer",
+    ):
+        parse_schema(schema)
+
+
+@pytest.mark.parametrize("size", [None, 0, -1, 1.5, "3", True])
+def test_fixed_size_is_a_positive_int(size):
+    schema = {"type": "fixed", "name": "fixed_size", "size": size}
+
+    with pytest.raises(
+        SchemaParseException, match="fixed size must be a positive integer"
+    ):
+        parse_schema(schema)
+
+
 def test_named_type_cannot_be_redefined():
     schema = {
         "type": "record",
