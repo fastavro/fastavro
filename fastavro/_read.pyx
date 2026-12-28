@@ -35,10 +35,6 @@ from ._read_common import (
 )
 from .const import NAMED_TYPES, AVRO_TYPES
 
-cdef extern from "Python.h":
-    int Py_EnterRecursiveCall(const char *where) except -1
-    void Py_LeaveRecursiveCall()
-
 CYTHON_MODULE = 1  # Tests check this to confirm whether using the Cython code.
 
 decimal_context = Context()
@@ -887,7 +883,6 @@ cpdef _read_data(
             named_schemas,
         )
 
-    Py_EnterRecursiveCall(" while reading Avro data")
     try:
         if record_type == "null":
             data = read_null(fo)
@@ -954,8 +949,6 @@ cpdef _read_data(
             )
     except ReadError:
         raise EOFError(f"cannot read {record_type} from {fo}")
-    finally:
-        Py_LeaveRecursiveCall()
 
     if "logicalType" in writer_schema:
         logical_type = extract_logical_type(writer_schema)
