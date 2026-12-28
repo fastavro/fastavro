@@ -459,13 +459,15 @@ def _parse_schema(
                     + f"not {precision}"
                 )
             if schema_type == "fixed":
-                # https://avro.apache.org/docs/current/spec.html#Decimal
+                # Avro spec, decimal logical type: a fixed of size n
+                # can store at most floor(log10(2) * (8 * n - 1)) digits.
                 size = schema["size"]
                 max_precision = int(math.floor(math.log10(2) * (8 * size - 1)))
                 if precision > max_precision:
                     raise SchemaParseException(
                         f"decimal precision of {precision} doesn't fit "
-                        + f"into array of length {size}"
+                        + f"into array of length {size} which has a "
+                        + f"max precision of {max_precision}"
                     )
 
             if precision < scale:
