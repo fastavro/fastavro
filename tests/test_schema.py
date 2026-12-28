@@ -248,7 +248,7 @@ def test_decimal_fixed_accommodates_precision():
 
     with pytest.raises(
         SchemaParseException,
-        match=r"decimal precision of \d+ doesn't fit into array of length \d+",
+        match=r"decimal precision of \d+ doesn't fit into array of length \d+ which has a max precision of \d+",
     ):
         parse_schema(schema)
 
