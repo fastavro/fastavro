@@ -1,5 +1,8 @@
 import datetime
 from io import BytesIO
+import os
+import subprocess
+import sys
 
 import fastavro
 from fastavro.const import MCS_PER_SECOND, MLS_PER_SECOND
@@ -140,6 +143,30 @@ def test_timestamp_millis_naive_input(timestamp_data_naive, read_data_naive):
     read = read_data_naive["timestamp-millis"]
     assert read.tzinfo is not None
     assert_naive_datetime_equal_to_tz_datetime(original, read)
+
+
+@pytest.mark.parametrize("logical_type", ["timestamp-millis", "timestamp-micros"])
+def test_naive_input_is_local_time(logical_type):
+    """https://github.com/fastavro/fastavro/issues/642"""
+    code = f"""
+from datetime import datetime
+from io import BytesIO
+import fastavro
+schema = {{"type": "long", "logicalType": "{logical_type}"}}
+for data in (datetime(2022, 7, 3), datetime(1960, 1, 1)):
+    fo = BytesIO()
+    fastavro.schemaless_writer(fo, schema, data)
+    fo.seek(0)
+    print(fastavro.schemaless_reader(fo, schema))
+"""
+    # The time zone has to be set before Python starts, Windows has no tzset
+    output = subprocess.check_output(
+        [sys.executable, "-c", code], env={**os.environ, "TZ": "EST5EDT"}
+    )
+    assert output.decode().splitlines() == [
+        "2022-07-03 04:00:00+00:00",
+        "1960-01-01 05:00:00+00:00",
+    ]
 
 
 def test_prepare_timestamp_micros():
