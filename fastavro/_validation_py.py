@@ -87,7 +87,7 @@ def _validate_fixed(datum, schema, **kwargs):
     Check that the data value is fixed width bytes,
     matching the schema['size'] exactly!
     """
-    return isinstance(datum, bytes) and len(datum) == schema["size"]
+    return isinstance(datum, (bytes, bytearray)) and len(datum) == schema["size"]
 
 
 def _validate_enum(datum, schema, **kwargs):

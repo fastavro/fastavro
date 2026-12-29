@@ -396,6 +396,10 @@ cdef write_union(bytearray fo, datum, schema, dict named_schemas, fname, dict op
                     # Continue in case a later in-range 'int'/'long' avoids
                     # float64 rounding of exact 64-bit integers.
                     matched_double = True
+                elif record_type == "array" and isinstance(datum, (bytes, bytearray)):
+                    # bytes are a sequence of ints too. Continue in case a later
+                    # 'bytes' or 'fixed' keeps them as they are.
+                    best_match_index = index
                 elif record_type == "map" and exact_record:
                     # A dict also validates as a map, which must not replace the record
                     continue
