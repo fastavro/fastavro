@@ -1386,6 +1386,58 @@ def test_evolution_float_and_double_defaults_are_floats(reader):
     assert decoded["name"] == "NaN"
 
 
+RECORD_A = {
+    "type": "record",
+    "name": "A",
+    "fields": [
+        {"name": "a", "type": "string"},
+        {"name": "n", "type": "int", "default": 7},
+    ],
+}
+RECORD_B = {
+    "type": "record",
+    "name": "B",
+    "fields": [{"name": "b", "type": "bytes"}],
+}
+
+
+@pytest.mark.parametrize(
+    "reader", [fastavro.schemaless_reader, _read_py.schemaless_reader]
+)
+@pytest.mark.parametrize(
+    "union,default,expected",
+    [
+        (["float", "null"], None, None),
+        (["double", "null"], None, None),
+        ([{"type": "array", "items": "int"}, "null"], None, None),
+        ([{"type": "map", "values": "int"}, "null"], None, None),
+        ([RECORD_A, "null"], None, None),
+        (["double", "string"], "abc", "abc"),
+        (["double", "boolean"], True, True),
+        (["null", "bytes"], "\u00ff", b"\xff"),
+        (["null", "double"], "Infinity", math.inf),
+        (["null", RECORD_A], {"a": "x"}, {"a": "x", "n": 7}),
+        ([RECORD_A, RECORD_B], {"b": "\u00ff"}, {"b": b"\xff"}),
+    ],
+)
+def test_evolution_union_default_uses_the_branch_it_matches(
+    reader, union, default, expected
+):
+    """The default of a union can belong to any of its branches.
+    See https://github.com/fastavro/fastavro/issues/723
+    """
+    writer_schema = {"type": "record", "name": "TestRecord", "fields": []}
+    reader_schema = {
+        "type": "record",
+        "name": "TestRecord",
+        "fields": [{"name": "value", "type": union, "default": default}],
+    }
+
+    decoded = reader(BytesIO(b""), writer_schema, reader_schema)
+    assert decoded == {"value": expected}
+    assert type(decoded["value"]) is type(expected)
+
+
 @pytest.mark.parametrize(
     "reader", [fastavro.read.schemaless_reader, fastavro._read_py.schemaless_reader]
 )
