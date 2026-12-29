@@ -254,10 +254,20 @@ def _validate(datum, schema, named_schemas, field, raise_errors, options):
         if logical_type:
             prepare = LOGICAL_WRITERS.get(logical_type)
             if prepare:
-                datum = prepare(datum, schema)
+                try:
+                    datum = prepare(datum, schema)
+                except ValueError:
+                    # A logical type conversion failure (e.g. a malformed
+                    # uuid or date string) means the datum is not valid for
+                    # this schema, as in _validate_union. Report it as a
+                    # validation failure below instead of letting the bare
+                    # ValueError escape validate().
+                    result = False
 
         validator = VALIDATORS.get(record_type)
-        if validator:
+        if result is False:
+            pass
+        elif validator:
             result = validator(
                 datum,
                 schema=schema,

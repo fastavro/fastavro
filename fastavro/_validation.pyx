@@ -238,10 +238,20 @@ cpdef _validate(
     if logical_type:
         prepare = LOGICAL_WRITERS.get(logical_type)
         if prepare:
-            datum = prepare(datum, schema)
+            try:
+                datum = prepare(datum, schema)
+            except ValueError:
+                # A logical type conversion failure (e.g. a malformed
+                # uuid or date string) means the datum is not valid for
+                # this schema, as in validate_union. Report it as a
+                # validation failure below instead of letting the bare
+                # ValueError escape validate().
+                result = False
 
     # explicit, so that cython is faster, but only for Base Validators
-    if record_type == "null":
+    if result is False:
+        pass
+    elif record_type == "null":
         result = validate_null(datum)
     elif record_type == "boolean":
         result = validate_boolean(datum)
