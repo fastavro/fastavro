@@ -90,6 +90,12 @@ cpdef inline str extract_logical_type(schema):
 
 
 cpdef fullname(schema):
+    if isinstance(schema, str) and schema in PRIMITIVES:
+        return schema
+    if isinstance(schema, dict) and "name" not in schema:
+        schema_type = schema.get("type")
+        if isinstance(schema_type, str) and schema_type in PRIMITIVES:
+            return schema_type
     return schema_name(schema, "")[1]
 
 
