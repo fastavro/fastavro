@@ -1418,6 +1418,9 @@ RECORD_B = {
         (["null", "double"], "Infinity", math.inf),
         (["null", RECORD_A], {"a": "x"}, {"a": "x", "n": 7}),
         ([RECORD_A, RECORD_B], {"b": "\u00ff"}, {"b": b"\xff"}),
+        ([{"type": "array", "items": RECORD_A}, "A"], {"a": "x"}, {"a": "x", "n": 7}),
+        # No branch matches, so the first one is used
+        (["double", "null"], True, 1.0),
     ],
 )
 def test_evolution_union_default_uses_the_branch_it_matches(
