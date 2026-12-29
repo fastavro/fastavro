@@ -288,6 +288,10 @@ def write_union(encoder, datum, schema, named_schemas, fname, options):
                     # Continue in case a later in-range 'int'/'long' avoids
                     # float64 rounding of exact 64-bit integers.
                     matched_double = True
+                elif record_type == "array" and isinstance(datum, (bytes, bytearray)):
+                    # bytes are a sequence of ints too. Continue in case a later
+                    # 'bytes' or 'fixed' keeps them as they are.
+                    best_match_index = index
                 else:
                     best_match_index = index
                     break
