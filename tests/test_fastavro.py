@@ -4261,6 +4261,31 @@ def test_union_datetime_still_written_as_date_without_timestamp(other_branch):
     assert roundtrip(schema, [value]) == [value.date()]
 
 
+@pytest.mark.parametrize("items", ["int", "double", "string"])
+@pytest.mark.parametrize(
+    "bytes_branch", ["bytes", {"type": "fixed", "name": "Fixed", "size": 3}]
+)
+def test_union_bytes_prefers_bytes_and_fixed_over_array(items, bytes_branch):
+    """bytes are a sequence of ints, but writing them to an 'array' branch turns
+    them into a list, so a bytes or fixed branch must win even if listed later."""
+    schema = ["null", {"type": "array", "items": items}, bytes_branch]
+    values = [b"abc"] if bytes_branch != "bytes" else [b"abc", b""]
+
+    assert roundtrip(schema, values) == values
+    assert roundtrip(schema, [bytearray(b"abc")]) == [b"abc"]
+    assert roundtrip(schema, [[], None]) == [[], None]
+
+    json_output = StringIO()
+    fastavro.json_writer(json_output, schema, values)
+    assert '"array"' not in json_output.getvalue()
+
+
+def test_union_bytes_still_written_as_array_without_bytes_branch():
+    schema = ["null", {"type": "array", "items": "int"}]
+
+    assert roundtrip(schema, [b"abc"]) == [[97, 98, 99]]
+
+
 def test_recursion_error():
     schema = fastavro.parse_schema(
         {
