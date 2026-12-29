@@ -33,6 +33,7 @@ from ._read_common import (
     HEADER_SCHEMA,
     missing_codec_lib,
     reader_union_candidates,
+    union_default_branch,
 )
 from .const import NAMED_TYPES, AVRO_TYPES
 
@@ -751,8 +752,8 @@ cpdef _read_default_value(schema, default, named_schemas):
             for key, value in default.items()
         }
     elif record_type == "union":
-        # The default value of a union corresponds to its first schema
-        return _read_default_value(schema[0], default, named_schemas)
+        branch = union_default_branch(schema, default, named_schemas["reader"])
+        return _read_default_value(branch, default, named_schemas)
     elif record_type in ("record", "error"):
         result = {}
         for field in schema["fields"]:
