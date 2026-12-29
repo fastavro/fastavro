@@ -1401,6 +1401,17 @@ RECORD_B = {
 }
 
 
+def record_with(name, field_type, **field):
+    fields = [{"name": "items", "type": field_type, **field}]
+    return {"type": "record", "name": name, "fields": fields}
+
+
+INT_ARRAY = {"type": "array", "items": "int"}
+BYTES_ARRAY = {"type": "array", "items": "bytes"}
+ENUM = {"type": "enum", "name": "E", "symbols": ["X"]}
+FIXED = {"type": "fixed", "name": "F", "size": 2}
+
+
 @pytest.mark.parametrize(
     "reader", [fastavro.schemaless_reader, _read_py.schemaless_reader]
 )
@@ -1419,6 +1430,36 @@ RECORD_B = {
         (["null", RECORD_A], {"a": "x"}, {"a": "x", "n": 7}),
         ([RECORD_A, RECORD_B], {"b": "\u00ff"}, {"b": b"\xff"}),
         ([{"type": "array", "items": RECORD_A}, "A"], {"a": "x"}, {"a": "x", "n": 7}),
+        # Records whose fields have the same name, only the values differ
+        (
+            ["null", record_with("A", INT_ARRAY), record_with("B", "int")],
+            {"items": 7},
+            {"items": 7},
+        ),
+        (
+            [record_with("A", INT_ARRAY), record_with("B", BYTES_ARRAY)],
+            {"items": ["\u00ff"]},
+            {"items": [b"\xff"]},
+        ),
+        (
+            [
+                record_with("A", {"type": "map", "values": ["null", "int"]}),
+                record_with("B", {"type": "map", "values": ["null", "bytes"]}),
+            ],
+            {"items": {"k": "\u00ff"}},
+            {"items": {"k": b"\xff"}},
+        ),
+        (
+            [
+                record_with("A", ENUM),
+                record_with("B", FIXED),
+                record_with("C", "bytes"),
+            ],
+            {"items": "\u00ff"},
+            {"items": b"\xff"},
+        ),
+        # The first record doesn't have this field
+        (["null", record_with("A", "int", default=1), RECORD_B], {"b": ""}, {"b": b""}),
         # No branch matches, so the first one is used
         (["double", "null"], True, 1.0),
     ],
