@@ -26,11 +26,6 @@ DEFAULT_TYPES = {
     "int": int,
     "long": int,
     "string": str,
-    "bytes": str,
-    "fixed": str,
-    "enum": str,
-    "array": list,
-    "map": dict,
 }
 
 
@@ -65,9 +60,12 @@ def union_default_branch(union, default, reader_schemas):
 
 
 def _default_matches(schema, default, reader_schemas):
+    """Whether a default, including the values inside it, is valid for a schema"""
     record_type = extract_record_type(schema)
 
-    if record_type in ("float", "double"):
+    if record_type in DEFAULT_TYPES:
+        return isinstance(default, DEFAULT_TYPES[record_type])
+    elif record_type in ("float", "double"):
         if isinstance(default, str):
             # Values like "NaN" are strings in JSON
             try:
@@ -76,12 +74,40 @@ def _default_matches(schema, default, reader_schemas):
                 return False
             return True
         return isinstance(default, (int, float)) and not isinstance(default, bool)
-    elif record_type in ("record", "error"):
-        return isinstance(default, dict) and all(
-            field["name"] in default or "default" in field for field in schema["fields"]
+    elif record_type == "enum":
+        return default in schema["symbols"]
+    elif record_type in ("bytes", "fixed"):
+        # Each character stands for one byte
+        return (
+            isinstance(default, str)
+            and all(ord(character) < 256 for character in default)
+            and (record_type == "bytes" or len(default) == schema["size"])
         )
-    elif record_type in DEFAULT_TYPES:
-        return isinstance(default, DEFAULT_TYPES[record_type])
+    elif record_type == "array":
+        return isinstance(default, list) and all(
+            _default_matches(schema["items"], item, reader_schemas) for item in default
+        )
+    elif record_type == "map":
+        return isinstance(default, dict) and all(
+            _default_matches(schema["values"], value, reader_schemas)
+            for value in default.values()
+        )
+    elif record_type == "union":
+        return any(_default_matches(s, default, reader_schemas) for s in schema)
+    elif record_type in ("record", "error"):
+        fields = {field["name"]: field for field in schema["fields"]}
+        return (
+            isinstance(default, dict)
+            and default.keys() <= fields.keys()
+            and all(
+                (
+                    _default_matches(field["type"], default[name], reader_schemas)
+                    if name in default
+                    else "default" in field
+                )
+                for name, field in fields.items()
+            )
+        )
     else:
         return _default_matches(reader_schemas[record_type], default, reader_schemas)
 

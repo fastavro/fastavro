@@ -1424,6 +1424,7 @@ FIXED = {"type": "fixed", "name": "F", "size": 2}
         ([{"type": "map", "values": "int"}, "null"], None, None),
         ([RECORD_A, "null"], None, None),
         (["double", "string"], "abc", "abc"),
+        (["bytes", "string"], "\u0100", "\u0100"),
         (["double", "boolean"], True, True),
         (["null", "bytes"], "\u00ff", b"\xff"),
         (["null", "double"], "Infinity", math.inf),
