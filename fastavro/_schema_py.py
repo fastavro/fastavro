@@ -4,7 +4,7 @@ import math
 from os import path
 from copy import deepcopy
 import re
-from typing import Tuple, Set, Optional, List, Any
+from typing import Tuple, Set, Optional, List, Any, cast
 
 from .types import DictSchema, Schema, NamedSchemas
 from .repository import (
@@ -74,14 +74,18 @@ def extract_logical_type(schema: Schema) -> Optional[str]:
     d_schema = schema
     rt = d_schema["type"]
     lt = d_schema.get("logicalType")
+    if rt == "fixed" and lt == "uuid" and d_schema.get("size") != 16:
+        return None
     if lt:
         # TODO: Building this string every time is going to be relatively slow.
         return f"{rt}-{lt}"
     return None
 
 
-def fullname(schema: DictSchema) -> str:
+def fullname(schema: Schema) -> str:
     """Returns the fullname of a schema
+
+    The fullname of a primitive schema without a name is its type name.
 
     Parameters
     ----------
@@ -108,7 +112,13 @@ def fullname(schema: DictSchema) -> str:
         fname = fullname(schema)
         assert fname == "test.Weather"
     """
-    return schema_name(schema, "")[1]
+    if isinstance(schema, str) and schema in PRIMITIVES:
+        return schema
+    if isinstance(schema, dict) and "name" not in schema:
+        schema_type = schema.get("type")
+        if isinstance(schema_type, str) and schema_type in PRIMITIVES:
+            return schema_type
+    return schema_name(cast(DictSchema, schema), "")[1]
 
 
 def schema_name(schema: DictSchema, parent_ns: str) -> Tuple[str, str]:

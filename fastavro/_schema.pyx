@@ -81,6 +81,8 @@ cpdef inline str extract_logical_type(schema):
         return None
     rt = schema["type"]
     lt = schema.get("logicalType")
+    if rt == "fixed" and lt == "uuid" and schema.get("size") != 16:
+        return None
     if lt:
         # TODO: Building this string every time is going to be relatively slow.
         return f"{rt}-{lt}"
@@ -88,6 +90,12 @@ cpdef inline str extract_logical_type(schema):
 
 
 cpdef fullname(schema):
+    if isinstance(schema, str) and schema in PRIMITIVES:
+        return schema
+    if isinstance(schema, dict) and "name" not in schema:
+        schema_type = schema.get("type")
+        if isinstance(schema_type, str) and schema_type in PRIMITIVES:
+            return schema_type
     return schema_name(schema, "")[1]
 
 
