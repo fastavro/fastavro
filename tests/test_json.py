@@ -1540,5 +1540,34 @@ def test_json_reader_rejects_malformed_json(text):
         json_reader(StringIO(text), schema)
 
 
+@pytest.mark.parametrize("indent", [2, "\t"])
+def test_json_writer_indent(indent):
+    """https://github.com/fastavro/fastavro/issues/711"""
+    schema = {
+        "type": "record",
+        "name": "Reading",
+        "fields": [
+            {"name": "station", "type": ["null", "string"]},
+            {"name": "temps", "type": {"type": "array", "items": "int"}},
+        ],
+    }
+    records = [
+        {"station": "a", "temps": [1, -2]},
+        {"station": None, "temps": []},
+    ]
+
+    fo = StringIO()
+    json_writer(fo, schema, records, indent=indent)
+    assert fo.getvalue() == "\n".join(
+        [
+            json.dumps({"station": {"string": "a"}, "temps": [1, -2]}, indent=indent),
+            json.dumps({"station": None, "temps": []}, indent=indent),
+        ]
+    )
+
+    fo.seek(0)
+    assert list(json_reader(fo, schema)) == records
+
+
 def test_json_reader_accepts_an_iterable_of_lines():
     assert list(json_reader(iter(["1", "2"]), "int")) == [1, 2]
