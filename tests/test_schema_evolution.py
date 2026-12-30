@@ -1386,6 +1386,103 @@ def test_evolution_float_and_double_defaults_are_floats(reader):
     assert decoded["name"] == "NaN"
 
 
+RECORD_A = {
+    "type": "record",
+    "name": "A",
+    "fields": [
+        {"name": "a", "type": "string"},
+        {"name": "n", "type": "int", "default": 7},
+    ],
+}
+RECORD_B = {
+    "type": "record",
+    "name": "B",
+    "fields": [{"name": "b", "type": "bytes"}],
+}
+
+
+def record_with(name, field_type, **field):
+    fields = [{"name": "items", "type": field_type, **field}]
+    return {"type": "record", "name": name, "fields": fields}
+
+
+INT_ARRAY = {"type": "array", "items": "int"}
+BYTES_ARRAY = {"type": "array", "items": "bytes"}
+ENUM = {"type": "enum", "name": "E", "symbols": ["X"]}
+FIXED = {"type": "fixed", "name": "F", "size": 2}
+
+
+@pytest.mark.parametrize(
+    "reader", [fastavro.schemaless_reader, _read_py.schemaless_reader]
+)
+@pytest.mark.parametrize(
+    "union,default,expected",
+    [
+        (["float", "null"], None, None),
+        (["double", "null"], None, None),
+        ([{"type": "array", "items": "int"}, "null"], None, None),
+        ([{"type": "map", "values": "int"}, "null"], None, None),
+        ([RECORD_A, "null"], None, None),
+        (["double", "string"], "abc", "abc"),
+        (["bytes", "string"], "\u0100", "\u0100"),
+        (["double", "boolean"], True, True),
+        (["null", "bytes"], "\u00ff", b"\xff"),
+        (["null", "double"], "Infinity", math.inf),
+        (["null", RECORD_A], {"a": "x"}, {"a": "x", "n": 7}),
+        ([RECORD_A, RECORD_B], {"b": "\u00ff"}, {"b": b"\xff"}),
+        ([{"type": "array", "items": RECORD_A}, "A"], {"a": "x"}, {"a": "x", "n": 7}),
+        # Records whose fields have the same name, only the values differ
+        (
+            ["null", record_with("A", INT_ARRAY), record_with("B", "int")],
+            {"items": 7},
+            {"items": 7},
+        ),
+        (
+            [record_with("A", INT_ARRAY), record_with("B", BYTES_ARRAY)],
+            {"items": ["\u00ff"]},
+            {"items": [b"\xff"]},
+        ),
+        (
+            [
+                record_with("A", {"type": "map", "values": ["null", "int"]}),
+                record_with("B", {"type": "map", "values": ["null", "bytes"]}),
+            ],
+            {"items": {"k": "\u00ff"}},
+            {"items": {"k": b"\xff"}},
+        ),
+        (
+            [
+                record_with("A", ENUM),
+                record_with("B", FIXED),
+                record_with("C", "bytes"),
+            ],
+            {"items": "\u00ff"},
+            {"items": b"\xff"},
+        ),
+        # The first record doesn't have this field
+        (["null", record_with("A", "int", default=1), RECORD_B], {"b": ""}, {"b": b""}),
+        # No branch matches, so the first one is used
+        (["double", "null"], True, 1.0),
+    ],
+)
+def test_evolution_union_default_uses_the_branch_it_matches(
+    reader, union, default, expected
+):
+    """The default of a union can belong to any of its branches.
+    See https://github.com/fastavro/fastavro/issues/723
+    """
+    writer_schema = {"type": "record", "name": "TestRecord", "fields": []}
+    reader_schema = {
+        "type": "record",
+        "name": "TestRecord",
+        "fields": [{"name": "value", "type": union, "default": default}],
+    }
+
+    decoded = reader(BytesIO(b""), writer_schema, reader_schema)
+    assert decoded == {"value": expected}
+    assert type(decoded["value"]) is type(expected)
+
+
 @pytest.mark.parametrize(
     "reader", [fastavro.read.schemaless_reader, fastavro._read_py.schemaless_reader]
 )
