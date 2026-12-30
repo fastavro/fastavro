@@ -1377,6 +1377,7 @@ def test_default_matches_none_of_union_type(field_type, default_value):
         ({"type": "fixed", "name": "somename", "size": 4}, 0),
         ({"type": "record", "name": "somename", "fields": []}, 0),
         ({"type": "string"}, 0),
+        ({"type": "double"}, "foo"),
     ),
 )
 def test_default_matches_type(field_type, default_value):
@@ -1434,8 +1435,12 @@ def test_correct_exception_text_for_default_value_test():
         fastavro.parse_schema(schema)
 
 
-@pytest.mark.parametrize("field_type,default_value", (("float", 0), ("double", 0)))
-def test_special_case_defaults(field_type, default_value):
+@both_implementations
+@pytest.mark.parametrize("default_value", (0, "NaN"))
+@pytest.mark.parametrize(
+    "field_type", ("float", "double", {"type": "float"}, {"type": "double"})
+)
+def test_special_case_defaults(schema_module, field_type, default_value):
     schema = {
         "type": "record",
         "name": "test_special_case_defaults",
@@ -1448,7 +1453,7 @@ def test_special_case_defaults(field_type, default_value):
         ],
     }
 
-    fastavro.parse_schema(schema)
+    schema_module.parse_schema(schema)
 
 
 def test_namespace_respected():
