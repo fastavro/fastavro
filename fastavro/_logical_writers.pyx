@@ -6,6 +6,7 @@ import datetime
 import decimal
 import os
 import struct
+import time
 import uuid
 
 from libc.time cimport tm, mktime
@@ -31,9 +32,31 @@ ZERO_TIMEDELTA = datetime.timedelta(0)
 epoch_naive = datetime.datetime(1970, 1, 1)
 
 
-cpdef prepare_timestamp_millis(object data, schema):
+cdef long64 naive_datetime_to_seconds(object data) except? -1:
+    """Seconds since the epoch of a datetime in the local time zone"""
     cdef object tt
     cdef tm time_tuple
+    cdef long64 seconds
+
+    tt = data.timetuple()
+    time_tuple.tm_sec = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 5)))
+    time_tuple.tm_min = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 4)))
+    time_tuple.tm_hour = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 3)))
+    time_tuple.tm_mday = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 2)))
+    time_tuple.tm_mon = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 1))) - 1
+    time_tuple.tm_year = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 0))) - 1900
+    time_tuple.tm_isdst = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 8)))
+    seconds = mktime(& time_tuple)
+
+    if is_windows and seconds == -1:
+        # On Windows, mktime does not support pre-epoch, so use the standard
+        # offset of the local time zone.
+        delta = data - epoch_naive
+        seconds = delta.days * 24 * 3600 + delta.seconds + time.timezone
+    return seconds
+
+
+cpdef prepare_timestamp_millis(object data, schema):
     if isinstance(data, datetime.datetime):
         if data.tzinfo is not None:
             delta = data - epoch
@@ -41,26 +64,9 @@ cpdef prepare_timestamp_millis(object data, schema):
                 (delta.days * 24 * 3600 + delta.seconds) * MLS_PER_SECOND
                 + int(delta.microseconds / 1000)
             )
-        elif is_windows:
-            # On Windows, timestamps before the epoch will raise an error.
-            # See https://bugs.python.org/issue36439
-            delta = data - epoch_naive
-            return <long64>(
-                (delta.days * 24 * 3600 + delta.seconds) * MLS_PER_SECOND
-                + int(delta.microseconds / 1000)
-            )
         else:
-            tt = data.timetuple()
-            time_tuple.tm_sec = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 5)))
-            time_tuple.tm_min = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 4)))
-            time_tuple.tm_hour = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 3)))
-            time_tuple.tm_mday = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 2)))
-            time_tuple.tm_mon = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 1))) - 1
-            time_tuple.tm_year = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 0))) - 1900
-            time_tuple.tm_isdst = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 8)))
-
             return (
-                mktime(& time_tuple) * MLS_PER_SECOND
+                naive_datetime_to_seconds(data) * MLS_PER_SECOND
                 + <long64>(int(data.microsecond) / 1000)
             )
     else:
@@ -79,8 +85,6 @@ cpdef prepare_local_timestamp_millis(object data, schema):
 
 
 cpdef prepare_timestamp_micros(object data, schema):
-    cdef object tt
-    cdef tm time_tuple
     if isinstance(data, datetime.datetime):
         if data.tzinfo is not None:
             delta = data - epoch
@@ -88,25 +92,11 @@ cpdef prepare_timestamp_micros(object data, schema):
                 (delta.days * 24 * 3600 + delta.seconds) * MCS_PER_SECOND
                 + delta.microseconds
             )
-        elif is_windows:
-            # On Windows, timestamps before the epoch will raise an error.
-            # See https://bugs.python.org/issue36439
-            delta = data - epoch_naive
-            return <long64>(
-                (delta.days * 24 * 3600 + delta.seconds) * MCS_PER_SECOND
-                + delta.microseconds
-            )
         else:
-            tt = data.timetuple()
-            time_tuple.tm_sec = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 5)))
-            time_tuple.tm_min = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 4)))
-            time_tuple.tm_hour = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 3)))
-            time_tuple.tm_mday = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 2)))
-            time_tuple.tm_mon = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 1))) - 1
-            time_tuple.tm_year = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 0))) - 1900
-            time_tuple.tm_isdst = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 8)))
-
-            return mktime(& time_tuple) * MCS_PER_SECOND + <long64>(data.microsecond)
+            return (
+                naive_datetime_to_seconds(data) * MCS_PER_SECOND
+                + <long64>(data.microsecond)
+            )
     else:
         return data
 
@@ -251,6 +241,13 @@ cpdef prepare_uuid(object data, schema):
         return data
 
 
+cpdef prepare_fixed_uuid(object data, schema):
+    if isinstance(data, uuid.UUID):
+        return data.bytes
+    else:
+        return data
+
+
 cpdef prepare_time_millis(object data, schema):
     if isinstance(data, datetime.time):
         return int(
@@ -294,6 +291,7 @@ LOGICAL_WRITERS = {
     "bytes-decimal": prepare_bytes_decimal,
     "fixed-decimal": prepare_fixed_decimal,
     "string-uuid": prepare_uuid,
+    "fixed-uuid": prepare_fixed_uuid,
     "int-time-millis": prepare_time_millis,
     "long-time-micros": prepare_time_micros,
     "fixed-duration": prepare_duration,

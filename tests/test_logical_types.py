@@ -8,7 +8,7 @@ import pytest
 
 from decimal import Decimal
 from io import BytesIO
-from uuid import uuid4
+from uuid import UUID, uuid4
 import datetime
 import sys
 from datetime import timezone, timedelta
@@ -76,6 +76,105 @@ def test_logical_types():
         int(data1["time-millis"].microsecond / 1000) * 1000
         == data2["time-millis"].microsecond
     )
+
+
+FIXED_UUID_SCHEMA = {
+    "type": "fixed",
+    "name": "FixedUuid",
+    "size": 16,
+    "logicalType": "uuid",
+}
+
+
+def test_fixed_uuid_schemaless_roundtrip_and_layout():
+    value = uuid4()
+
+    binary = serialize(FIXED_UUID_SCHEMA, value)
+
+    assert binary == value.bytes
+    result = deserialize(FIXED_UUID_SCHEMA, binary)
+    assert result == value
+    assert isinstance(result, UUID)
+
+
+def test_fixed_uuid_bytes_passthrough():
+    value = uuid4()
+
+    binary = serialize(FIXED_UUID_SCHEMA, value.bytes)
+
+    assert binary == value.bytes
+    assert deserialize(FIXED_UUID_SCHEMA, binary) == value
+
+
+def test_fixed_uuid_writer_reader_roundtrip():
+    value = uuid4()
+    output = BytesIO()
+
+    fastavro.writer(output, FIXED_UUID_SCHEMA, [value])
+    output.seek(0)
+
+    assert list(fastavro.reader(output)) == [value]
+
+
+@pytest.mark.parametrize("value", [None, uuid4()])
+def test_fixed_uuid_union(value):
+    schema = ["null", FIXED_UUID_SCHEMA]
+
+    assert deserialize(schema, serialize(schema, value)) == value
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        [FIXED_UUID_SCHEMA, "string"],
+        ["string", FIXED_UUID_SCHEMA],
+    ],
+)
+def test_fixed_uuid_union_preserves_hex_looking_string(schema):
+    value = "ab" * 16
+
+    result = deserialize(schema, serialize(schema, value))
+
+    assert result == value
+    assert isinstance(result, str)
+
+
+def test_invalid_fixed_uuid_size_is_ignored():
+    schema = {
+        "type": "fixed",
+        "name": "InvalidFixedUuid",
+        "size": 15,
+        "logicalType": "uuid",
+    }
+    value = b"0123456789abcde"
+
+    result = deserialize(schema, serialize(schema, value))
+
+    assert result == value
+    assert isinstance(result, bytes)
+
+
+def test_fixed_uuid_named_type_reuse_with_namespace():
+    schema = {
+        "type": "record",
+        "name": "UuidPair",
+        "namespace": "example",
+        "fields": [
+            {"name": "first", "type": FIXED_UUID_SCHEMA},
+            {"name": "second", "type": "example.FixedUuid"},
+        ],
+    }
+    first = uuid4()
+    second = uuid4()
+
+    result = deserialize(schema, serialize(schema, {"first": first, "second": second}))
+
+    assert result == {"first": first, "second": second}
+
+
+def test_fixed_uuid_wrong_length_bytes():
+    with pytest.raises(ValueError, match="does not match schema size"):
+        serialize(FIXED_UUID_SCHEMA, b"too short")
 
 
 def test_not_logical_ints():

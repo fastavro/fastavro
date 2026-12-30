@@ -15,8 +15,28 @@ HEADER_SCHEMA = {
 }
 
 
+PROMOTABLE_TYPES = frozenset(("int", "long", "float", "string", "bytes"))
+
+
 class SchemaResolutionError(Exception):
     pass
+
+
+def reader_union_candidates(writer_schema, reader_union):
+    """The branches of a reader union to try for a writer schema.
+
+    A branch of the writer's own type wins over an earlier branch the writer
+    type could only be promoted to.
+    """
+    writer_type = (
+        writer_schema["type"] if isinstance(writer_schema, dict) else writer_schema
+    )
+    if isinstance(writer_type, str) and writer_type in PROMOTABLE_TYPES:
+        for schema in reader_union:
+            schema_type = schema["type"] if isinstance(schema, dict) else schema
+            if schema_type == writer_type:
+                return (schema,)
+    return reader_union
 
 
 def missing_codec_lib(codec, *libraries):

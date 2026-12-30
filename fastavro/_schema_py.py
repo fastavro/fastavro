@@ -4,7 +4,7 @@ import math
 from os import path
 from copy import deepcopy
 import re
-from typing import Tuple, Set, Optional, List, Any
+from typing import Tuple, Set, Optional, List, Any, cast
 
 from .types import DictSchema, Schema, NamedSchemas
 from .repository import (
@@ -74,14 +74,18 @@ def extract_logical_type(schema: Schema) -> Optional[str]:
     d_schema = schema
     rt = d_schema["type"]
     lt = d_schema.get("logicalType")
+    if rt == "fixed" and lt == "uuid" and d_schema.get("size") != 16:
+        return None
     if lt:
         # TODO: Building this string every time is going to be relatively slow.
         return f"{rt}-{lt}"
     return None
 
 
-def fullname(schema: DictSchema) -> str:
+def fullname(schema: Schema) -> str:
     """Returns the fullname of a schema
+
+    The fullname of a primitive schema without a name is its type name.
 
     Parameters
     ----------
@@ -108,7 +112,13 @@ def fullname(schema: DictSchema) -> str:
         fname = fullname(schema)
         assert fname == "test.Weather"
     """
-    return schema_name(schema, "")[1]
+    if isinstance(schema, str) and schema in PRIMITIVES:
+        return schema
+    if isinstance(schema, dict) and "name" not in schema:
+        schema_type = schema.get("type")
+        if isinstance(schema_type, str) and schema_type in PRIMITIVES:
+            return schema_type
+    return schema_name(cast(DictSchema, schema), "")[1]
 
 
 def schema_name(schema: DictSchema, parent_ns: str) -> Tuple[str, str]:
@@ -432,33 +442,45 @@ def _parse_schema(
         if "doc" in schema:
             parsed_schema["doc"] = schema["doc"]
 
+        if schema_type == "fixed":
+            size = schema.get("size")
+            if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+                raise SchemaParseException(
+                    f"fixed size must be a positive integer, not {size}"
+                )
+
         # Correctness checks for logical types
         logical_type = parsed_schema.get("logicalType")
         if logical_type == "decimal":
-            scale = parsed_schema.get("scale")
-            if scale and (not isinstance(scale, int) or scale < 0):
+            scale = parsed_schema.get("scale", 0)
+            if not isinstance(scale, int) or isinstance(scale, bool) or scale < 0:
                 raise SchemaParseException(
                     f"decimal scale must be a positive integer, not {scale}"
                 )
 
             precision = parsed_schema.get("precision")
-            if precision:
-                if not isinstance(precision, int) or precision <= 0:
+            if (
+                not isinstance(precision, int)
+                or isinstance(precision, bool)
+                or precision <= 0
+            ):
+                raise SchemaParseException(
+                    "decimal precision must be a positive integer, "
+                    + f"not {precision}"
+                )
+            if schema_type == "fixed":
+                # Avro spec, decimal logical type: a fixed of size n
+                # can store at most floor(log10(2) * (8 * n - 1)) digits.
+                size = schema["size"]
+                max_precision = int(math.floor(math.log10(2) * (8 * size - 1)))
+                if precision > max_precision:
                     raise SchemaParseException(
-                        "decimal precision must be a positive integer, "
-                        + f"not {precision}"
+                        f"decimal precision of {precision} doesn't fit "
+                        + f"into array of length {size} which has a "
+                        + f"max precision of {max_precision}"
                     )
-                if schema_type == "fixed":
-                    # https://avro.apache.org/docs/current/spec.html#Decimal
-                    size = schema["size"]
-                    max_precision = int(math.floor(math.log10(2) * (8 * size - 1)))
-                    if precision > max_precision:
-                        raise SchemaParseException(
-                            f"decimal precision of {precision} doesn't fit "
-                            + f"into array of length {size}"
-                        )
 
-            if scale and precision and precision < scale:
+            if precision < scale:
                 raise SchemaParseException(
                     "decimal scale must be less than or equal to "
                     + f"the precision of {precision}"

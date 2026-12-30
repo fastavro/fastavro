@@ -9,6 +9,7 @@ from fastavro import parse_schema
 import pytest
 import numpy as np
 from datetime import datetime
+from uuid import uuid4
 
 schema = {
     "fields": [
@@ -301,6 +302,54 @@ def test_validator_logical():
         with pytest.raises(ValidationError):
             validate(datum, schema)
             pytest.fail(f"{datum} should not validate as {schema}")
+
+
+def test_validate_fixed_uuid():
+    schema = {
+        "type": "fixed",
+        "name": "ValidatedFixedUuid",
+        "size": 16,
+        "logicalType": "uuid",
+    }
+
+    assert validate(uuid4(), schema)
+
+
+@pytest.mark.parametrize("value", ["not-a-uuid", str(uuid4())])
+def test_validate_fixed_uuid_rejects_strings_without_raising(value):
+    schema = {
+        "type": "fixed",
+        "name": "ValidatedFixedUuidString",
+        "size": 16,
+        "logicalType": "uuid",
+    }
+
+    assert validate(value, schema, raise_errors=False) is False
+
+
+@pytest.mark.parametrize(
+    "datum,schema",
+    [
+        ("not-a-uuid", {"type": "string", "logicalType": "uuid"}),
+        ("2026-13-40", {"type": "int", "logicalType": "date"}),
+    ],
+)
+def test_validate_invalid_logical_value_reports_validation_failure(datum, schema):
+    # A logical-type conversion failure is a validation failure, not a bare
+    # ValueError escaping validate(), whether it is at the top level or
+    # nested in a record field.
+    assert validate(datum, schema, raise_errors=False) is False
+    with pytest.raises(ValidationError):
+        validate(datum, schema)
+
+    record_schema = {
+        "type": "record",
+        "name": "LogicalField",
+        "fields": [{"name": "field", "type": schema}],
+    }
+    assert validate({"field": datum}, record_schema, raise_errors=False) is False
+    with pytest.raises(ValidationError):
+        validate({"field": datum}, record_schema)
 
 
 def test_validate_array():

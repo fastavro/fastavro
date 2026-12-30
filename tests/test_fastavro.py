@@ -942,6 +942,33 @@ def test_writer_class_split_files(tmpdir):
     assert interim_record_counts == new_interim_record_counts
 
 
+@pytest.mark.parametrize(
+    "datum,branch_is_record",
+    [
+        ({"f0": "", "f1": "A"}, True),
+        ({"f0": "", "f1": "A", "f2": "B"}, False),
+        ({"f0": ""}, False),
+    ],
+)
+def test_union_map_does_not_override_exactly_matching_record(datum, branch_is_record):
+    record = {
+        "type": "record",
+        "name": "R",
+        "fields": [
+            {"name": "f0", "type": "string"},
+            {"name": "f1", "type": "string", "default": ""},
+        ],
+    }
+    schema = [record, {"type": "map", "values": "string"}]
+    new_file = BytesIO()
+    fastavro.schemaless_writer(new_file, schema, datum)
+
+    # The first byte is the zero-based branch index, zigzag encoded
+    assert new_file.getvalue()[0] == (0 if branch_is_record else 2)
+    new_file.seek(0)
+    assert fastavro.schemaless_reader(new_file, schema) == datum
+
+
 def test_union_records():
     #
     schema = {
@@ -4259,3 +4286,70 @@ def test_union_datetime_still_written_as_date_without_timestamp(other_branch):
     value = datetime.datetime(2026, 3, 4, 15, 30, 45)
 
     assert roundtrip(schema, [value]) == [value.date()]
+
+
+@pytest.mark.parametrize("items", ["int", "double", "string"])
+@pytest.mark.parametrize(
+    "bytes_branch", ["bytes", {"type": "fixed", "name": "Fixed", "size": 3}]
+)
+def test_union_bytes_prefers_bytes_and_fixed_over_array(items, bytes_branch):
+    """bytes are a sequence of ints, but writing them to an 'array' branch turns
+    them into a list, so a bytes or fixed branch must win even if listed later."""
+    schema = ["null", {"type": "array", "items": items}, bytes_branch]
+    values = [b"abc"] if bytes_branch != "bytes" else [b"abc", b""]
+
+    assert roundtrip(schema, values) == values
+    assert roundtrip(schema, [bytearray(b"abc")]) == [b"abc"]
+    assert roundtrip(schema, [[], None]) == [[], None]
+
+    json_output = StringIO()
+    fastavro.json_writer(json_output, schema, values)
+    assert '"array"' not in json_output.getvalue()
+
+
+def test_union_bytes_still_written_as_array_without_bytes_branch():
+    schema = ["null", {"type": "array", "items": "int"}]
+
+    assert roundtrip(schema, [b"abc"]) == [[97, 98, 99]]
+
+
+def test_recursion_error():
+    schema = fastavro.parse_schema(
+        {
+            "type": "record",
+            "name": "Node",
+            "fields": [{"name": "next", "type": ["null", "Node"]}],
+        }
+    )
+    with pytest.raises(RecursionError):
+        for depth in (5_000, 200_000):
+            data = (
+                b"\x02" * depth + b"\x00"
+            )  # "next is a Node", depth times, then "next is null"
+            fastavro.schemaless_reader(BytesIO(data), schema, None)
+            print("read", depth, "levels from", len(data), "bytes", flush=True)
+
+
+@pytest.mark.parametrize(
+    "field_type,level",
+    [
+        (["null", "Node"], b"\x02"),
+        ({"type": "array", "items": "Node"}, b"\x02"),
+        ({"type": "map", "values": "Node"}, b"\x02\x00"),
+    ],
+    ids=["union", "array", "map"],
+)
+def test_recursion_error_when_skipping_field(field_type, level):
+    """The reader schema drops the recursive field, so its data is skipped."""
+    schema = {
+        "type": "record",
+        "name": "Node",
+        "fields": [{"name": "next", "type": field_type}],
+    }
+    reader_schema = {"type": "record", "name": "Node", "fields": []}
+
+    shallow = level * 50 + b"\x00" * 51
+    assert fastavro.schemaless_reader(BytesIO(shallow), schema, reader_schema) == {}
+
+    with pytest.raises(RecursionError):
+        fastavro.schemaless_reader(BytesIO(level * 200_000), schema, reader_schema)

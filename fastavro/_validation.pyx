@@ -285,6 +285,7 @@ cdef inline bint validate_union(
             errors.append(ValidationErrorData(datum, schema, parent_ns))
         raise ValidationError(*errors)
 
+    conversion_error = None
     for s in schema:
         try:
             ret = _validate(
@@ -300,11 +301,17 @@ cdef inline bint validate_union(
                 return True
         except ValidationError as e:
             errors.extend(e.errors)
-        except ValueError:
+            if conversion_error is None and isinstance(e.__cause__, ValueError):
+                conversion_error = e.__cause__
+        except ValueError as e:
+            if conversion_error is None:
+                conversion_error = e
             # A logical type conversion failed (e.g. a plain string checked
             # against an int-date branch), so the datum is not of this type
             errors.append(ValidationErrorData(datum, s, parent_ns))
     if raise_errors:
+        if conversion_error is not None:
+            raise ValidationError(*errors) from conversion_error
         raise ValidationError(*errors)
     return False
 
@@ -319,6 +326,7 @@ cpdef _validate(
 ):
     record_type = extract_record_type(schema)
     result = None
+    conversion_error = None
 
     logical_type = extract_logical_type(schema)
     if logical_type:
@@ -326,13 +334,23 @@ cpdef _validate(
         if prepare:
             try:
                 datum = prepare(datum, schema)
-            except (ArithmeticError, TypeError, ValueError):
+            except ValueError as e:
+                # A logical type conversion failure (e.g. a malformed
+                # uuid or date string) means the datum is not valid for
+                # this schema, as in validate_union. Report it as a
+                # validation failure below instead of letting the bare
+                # ValueError escape validate(), keeping it as the cause.
+                result = False
+                conversion_error = e
+            except (ArithmeticError, TypeError):
                 if raise_errors and not options.get("fail_fast", True):
                     raise ValidationError(ValidationErrorData(datum, schema, field))
                 raise
 
     # explicit, so that cython is faster, but only for Base Validators
-    if record_type == "null":
+    if result is False:
+        pass
+    elif record_type == "null":
         result = validate_null(datum)
     elif record_type == "boolean":
         result = validate_boolean(datum)
@@ -399,6 +417,10 @@ cpdef _validate(
         raise UnknownType(record_type)
 
     if raise_errors and result is False:
+        if conversion_error is not None:
+            raise ValidationError(
+                ValidationErrorData(datum, schema, field)
+            ) from conversion_error
         raise ValidationError(ValidationErrorData(datum, schema, field))
 
     return bool(result)

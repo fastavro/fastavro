@@ -287,6 +287,8 @@ cdef write_union(bytearray fo, datum, schema, dict named_schemas, fname, dict op
             isinstance(datum, numbers.Integral) and not isinstance(datum, bool)
         )
         most_fields = -1
+        # whether the chosen record declares exactly the keys of the datum
+        exact_record = False
         # first logical type conversion error, reported if no branch matches
         conversion_error = None
 
@@ -381,6 +383,9 @@ cdef write_union(bytearray fo, datum, schema, dict named_schemas, fname, dict op
                     if fields > most_fields:
                         best_match_index = index
                         most_fields = fields
+                        exact_record = (
+                            fields == len(datum_fields) == len(candidate_fields)
+                        )
                 elif record_type == "float":
                     best_match_index = index
                     # Continue in the loop in case a later 'double' (or exact
@@ -391,6 +396,13 @@ cdef write_union(bytearray fo, datum, schema, dict named_schemas, fname, dict op
                     # Continue in case a later in-range 'int'/'long' avoids
                     # float64 rounding of exact 64-bit integers.
                     matched_double = True
+                elif record_type == "array" and isinstance(datum, (bytes, bytearray)):
+                    # bytes are a sequence of ints too. Continue in case a later
+                    # 'bytes' or 'fixed' keeps them as they are.
+                    best_match_index = index
+                elif record_type == "map" and exact_record:
+                    # A dict also validates as a map, which must not replace the record
+                    continue
                 else:
                     best_match_index = index
                     break
@@ -407,7 +419,14 @@ cdef write_union(bytearray fo, datum, schema, dict named_schemas, fname, dict op
                         options=options,
                     )
                 except (ValidationError, ValueError) as e:
-                    conversion_error = e
+                    # Keep a logical type conversion failure (kept as the
+                    # ValidationError's cause) as the direct cause.
+                    if isinstance(e, ValidationError) and isinstance(
+                        e.__cause__, ValueError
+                    ):
+                        conversion_error = e.__cause__
+                    else:
+                        conversion_error = e
             field = f"on field {fname}" if fname else ""
             raise ValueError(
                 f"{repr(datum)} (type {pytype}) do not match {schema} {field}"

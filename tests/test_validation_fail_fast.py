@@ -317,3 +317,18 @@ def test_value_that_cannot_be_checked_does_not_hide_other_errors(
     with pytest.raises(ValidationError) as exc:
         validate_many([data["status"], "Z"], enum, fail_fast=False)
     assert len(exc.value.errors) == 2
+
+
+@both_implementations
+def test_numpy_integer_out_of_range_is_reported(validate, validate_many):
+    value = np.int64(2**31)
+    data = dict(valid, age=value, name=5)
+    with pytest.raises(ValidationError) as exc:
+        validate(data, schema, fail_fast=False)
+    assert [e.field for e in exc.value.errors] == ["Person.age", "Person.name"]
+    for options in ({}, {"fail_fast": False}):
+        with pytest.raises(ValidationError):
+            validate_many([value], "int", **options)
+        with pytest.raises(ValidationError) as exc:
+            validate(("int", value), ["null", "int"], "f", **options)
+        assert exc.value.errors == (ValidationErrorData(value, "int", "f"),)

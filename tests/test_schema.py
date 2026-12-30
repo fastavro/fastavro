@@ -9,8 +9,13 @@ from fastavro.schema import (
     SchemaParseException,
     UnknownType,
     parse_schema,
-    fullname,
     expand_schema,
+)
+
+# fastavro.schema is the compiled module when it is available, so the pure python
+# module needs to be tested explicitly
+both_implementations = pytest.mark.parametrize(
+    "schema_module", [fastavro.schema, _schema_py], ids=["default", "pure_python"]
 )
 
 
@@ -248,7 +253,39 @@ def test_decimal_fixed_accommodates_precision():
 
     with pytest.raises(
         SchemaParseException,
-        match=r"decimal precision of \d+ doesn't fit into array of length \d+",
+        match=r"decimal precision of \d+ doesn't fit into array of length \d+ which has a max precision of \d+",
+    ):
+        parse_schema(schema)
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "bytes", "logicalType": "decimal"},
+        {"type": "bytes", "logicalType": "decimal", "precision": 0},
+        {"type": "bytes", "logicalType": "decimal", "precision": True},
+        {
+            "type": "bytes",
+            "logicalType": "decimal",
+            "precision": 5,
+            "scale": True,
+        },
+    ],
+)
+def test_decimal_precision_is_required(schema):
+    with pytest.raises(
+        SchemaParseException,
+        match="decimal (precision|scale) must be a positive integer",
+    ):
+        parse_schema(schema)
+
+
+@pytest.mark.parametrize("size", [None, 0, -1, 1.5, "3", True])
+def test_fixed_size_is_a_positive_int(size):
+    schema = {"type": "fixed", "name": "fixed_size", "size": size}
+
+    with pytest.raises(
+        SchemaParseException, match="fixed size must be a positive integer"
     ):
         parse_schema(schema)
 
@@ -333,7 +370,8 @@ def test_doc_left_in_parse_schema():
     assert schema == parse_schema(schema, _write_hint=False)
 
 
-def test_schema_fullname_api():
+@both_implementations
+def test_schema_fullname_api(schema_module):
     schema = {
         "type": "record",
         "namespace": "namespace",
@@ -341,7 +379,29 @@ def test_schema_fullname_api():
         "fields": [],
     }
 
-    assert fullname(schema) == "namespace.test_schema_fullname_api"
+    assert schema_module.fullname(schema) == "namespace.test_schema_fullname_api"
+
+
+@both_implementations
+@pytest.mark.parametrize(
+    "schema,expected",
+    [
+        ("string", "string"),
+        ({"type": "string"}, "string"),
+        ({"type": "long", "logicalType": "timestamp-millis"}, "long"),
+        ({"type": "string", "namespace": "ns"}, "string"),
+        ({"type": "string", "name": "alias", "namespace": "ns"}, "ns.alias"),
+    ],
+)
+def test_schema_fullname_primitive(schema_module, schema, expected):
+    assert schema_module.fullname(schema) == expected
+
+
+@both_implementations
+@pytest.mark.parametrize("schema", [{"type": "record"}, {"type": ["null", "string"]}])
+def test_schema_fullname_missing_name(schema_module, schema):
+    with pytest.raises(SchemaParseException, match='"name" is a required field'):
+        schema_module.fullname(schema)
 
 
 def test_schema_expansion():
@@ -1419,13 +1479,6 @@ def _record(name, field_type, **kwargs):
         "fields": [{"name": "field", "type": field_type}],
         **kwargs,
     }
-
-
-# fastavro.schema is the compiled module when it is available, so the pure python
-# module needs to be tested explicitly
-both_implementations = pytest.mark.parametrize(
-    "schema_module", [fastavro.schema, _schema_py], ids=["default", "pure_python"]
-)
 
 
 @both_implementations

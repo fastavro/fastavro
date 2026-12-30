@@ -1,7 +1,6 @@
 import datetime
 import decimal
 from io import BytesIO
-import os
 import struct
 import time
 from typing import Dict, Union
@@ -17,9 +16,19 @@ from .const import (
     DAYS_PER_MONTH,
 )
 
-is_windows = os.name == "nt"
 epoch = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
 epoch_naive = datetime.datetime(1970, 1, 1)
+
+
+def naive_datetime_to_seconds(data):
+    """Seconds since the epoch of a datetime in the local time zone"""
+    try:
+        return int(time.mktime(data.timetuple()))
+    except OverflowError:
+        # On Windows, mktime does not support pre-epoch, so use the standard
+        # offset of the local time zone.
+        delta = data - epoch_naive
+        return delta.days * 24 * 3600 + delta.seconds + time.timezone
 
 
 def prepare_timestamp_millis(data, schema):
@@ -31,17 +40,9 @@ def prepare_timestamp_millis(data, schema):
                 delta.microseconds / 1000
             )
 
-        # On Windows, mktime does not support pre-epoch, see e.g.
-        # https://stackoverflow.com/questions/2518706/python-mktime-overflow-error
-        if is_windows:
-            delta = data - epoch_naive
-            return (delta.days * 24 * 3600 + delta.seconds) * MLS_PER_SECOND + int(
-                delta.microseconds / 1000
-            )
-        else:
-            return int(time.mktime(data.timetuple())) * MLS_PER_SECOND + int(
-                data.microsecond / 1000
-            )
+        return naive_datetime_to_seconds(data) * MLS_PER_SECOND + int(
+            data.microsecond / 1000
+        )
     else:
         return data
 
@@ -73,17 +74,7 @@ def prepare_timestamp_micros(data, schema):
                 delta.days * 24 * 3600 + delta.seconds
             ) * MCS_PER_SECOND + delta.microseconds
 
-        # On Windows, mktime does not support pre-epoch, see e.g.
-        # https://stackoverflow.com/questions/2518706/python-mktime-overflow-error
-        if is_windows:
-            delta = data - epoch_naive
-            return (
-                delta.days * 24 * 3600 + delta.seconds
-            ) * MCS_PER_SECOND + delta.microseconds
-        else:
-            return (
-                int(time.mktime(data.timetuple())) * MCS_PER_SECOND + data.microsecond
-            )
+        return naive_datetime_to_seconds(data) * MCS_PER_SECOND + data.microsecond
     else:
         return data
 
@@ -233,6 +224,14 @@ def prepare_uuid(data, schema):
         return data
 
 
+def prepare_fixed_uuid(data, schema):
+    """Convert uuid.UUID to its 16-byte representation."""
+    if isinstance(data, uuid.UUID):
+        return data.bytes
+    else:
+        return data
+
+
 def prepare_time_millis(data, schema):
     """Convert datetime.time to int timestamp with milliseconds"""
     if isinstance(data, datetime.time):
@@ -280,6 +279,7 @@ LOGICAL_WRITERS = {
     "bytes-decimal": prepare_bytes_decimal,
     "fixed-decimal": prepare_fixed_decimal,
     "string-uuid": prepare_uuid,
+    "fixed-uuid": prepare_fixed_uuid,
     "int-time-millis": prepare_time_millis,
     "long-time-micros": prepare_time_micros,
     "fixed-duration": prepare_duration,
