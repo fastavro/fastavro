@@ -42,16 +42,19 @@ class AvroJSONEncoder:
         Input stream
     write_union_type
         Determine whether to write the union type in the json message.
+    indent
+        Passed on to `json.dumps` for each record.
 
     """
 
-    def __init__(self, fo: IO, *, write_union_type: bool = True):
+    def __init__(self, fo: IO, *, write_union_type: bool = True, indent=None):
         self._fo = fo
         self._stack: List[Tuple[Any, str]] = []
         self._current = None
         self._key = None
         self._records: List[Any] = []
         self._write_union_type = write_union_type
+        self._indent = indent
 
     def write_value(self, value):
         if isinstance(self._current, dict):
@@ -87,7 +90,9 @@ class AvroJSONEncoder:
 
     def write_buffer(self):
         # Newline separated
-        json_data = "\n".join([json.dumps(record) for record in self._records])
+        json_data = "\n".join(
+            [json.dumps(record, indent=self._indent) for record in self._records]
+        )
         self._fo.write(json_data)
 
     def configure(self, schema, named_schemas):

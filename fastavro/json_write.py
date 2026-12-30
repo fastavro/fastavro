@@ -1,4 +1,4 @@
-from typing import IO, Iterable, Any
+from typing import IO, Any, Dict, Iterable, Optional, Union
 
 from ._write_py import writer
 from .io.json_encoder import AvroJSONEncoder
@@ -16,6 +16,7 @@ def json_writer(
     strict: bool = False,
     strict_allow_default: bool = False,
     disable_tuple_notation: bool = False,
+    indent: Optional[Union[int, str]] = None,
 ) -> None:
     """Write records to fo (stream) according to schema
 
@@ -47,6 +48,10 @@ def json_writer(
     disable_tuple_notation
         If set to True, tuples will not be treated as a special case. Therefore,
         using a tuple to indicate the type of a record will not work
+    indent
+        Indent the JSON of each record, with the same meaning as in
+        `json.dumps`. By default each record is written on a single line. A
+        custom `encoder` has to accept this option for it to be used
 
 
     Example::
@@ -76,8 +81,12 @@ def json_writer(
         with open('some-file', 'w') as out:
             json_writer(out, parsed_schema, records)
     """
+    encoder_options: Dict[str, Any] = {"write_union_type": write_union_type}
+    if indent is not None:
+        # Custom encoders may not accept this option
+        encoder_options["indent"] = indent
     return writer(
-        encoder(fo, write_union_type=write_union_type),
+        encoder(fo, **encoder_options),
         schema,
         records,
         validator=validator,
