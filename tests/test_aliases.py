@@ -372,3 +372,60 @@ def test_re_encode_union_with_alias(reader_options):
         }
     ]
     assert output_records == expected_records
+
+
+def test_alias_not_shadowed_by_writer_field_with_reader_name():
+    """https://github.com/fastavro/fastavro/issues/982"""
+    name = {"name": "name", "type": "string"}
+    full_name = {"name": "full_name", "type": "string"}
+    new_schema = {
+        "type": "record",
+        "name": "User",
+        "fields": [{**full_name, "aliases": ["name"]}],
+    }
+    for fields in ([name, full_name], [full_name, name]):
+        old_schema = {"type": "record", "name": "User", "fields": fields}
+        fo = BytesIO()
+        fastavro.schemaless_writer(
+            fo, old_schema, {"name": "Al", "full_name": "Alice Smith"}
+        )
+        fo.seek(0)
+        assert fastavro.schemaless_reader(fo, old_schema, new_schema) == {
+            "full_name": "Alice Smith"
+        }
+        assert roundtrip(
+            old_schema, [{"name": "Al", "full_name": "Alice Smith"}], new_schema
+        ) == [{"full_name": "Alice Smith"}]
+
+
+def test_alias_shadowed_by_writer_field_with_incompatible_type():
+    """https://github.com/fastavro/fastavro/issues/982"""
+    name = {"name": "name", "type": "string"}
+    full_name = {"name": "full_name", "type": "int"}
+    new_schema = {
+        "type": "record",
+        "name": "User",
+        "fields": [{"name": "full_name", "type": "string", "aliases": ["name"]}],
+    }
+    for fields in ([name, full_name], [full_name, name]):
+        old_schema = {"type": "record", "name": "User", "fields": fields}
+        records = (
+            [{"name": "Al", "full_name": 1}]
+            if fields[0]["name"] == "name"
+            else [{"full_name": 1, "name": "Al"}]
+        )
+        with pytest.raises(fastavro.read.SchemaResolutionError):
+            roundtrip(old_schema, records, new_schema)
+
+
+def test_alias_still_used_when_writer_has_no_field_with_reader_name():
+    name = {"name": "name", "type": "string"}
+    new_schema = {
+        "type": "record",
+        "name": "User",
+        "fields": [{"name": "full_name", "type": "string", "aliases": ["name"]}],
+    }
+    old_schema = {"type": "record", "name": "User", "fields": [name]}
+    assert roundtrip(old_schema, [{"name": "Al"}], new_schema) == [
+        {"full_name": "Al"}
+    ]

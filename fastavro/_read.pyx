@@ -872,16 +872,24 @@ cpdef read_record(
     else:
         readers_field_dict = {}
         aliases_field_dict = {}
+        writer_field_names = {field["name"] for field in writer_schema["fields"]}
         for f in reader_schema["fields"]:
             readers_field_dict[f["name"]] = f
             for alias in f.get("aliases", []):
                 aliases_field_dict[alias] = f
 
         for field in writer_schema["fields"]:
-            readers_field = readers_field_dict.get(
-                field["name"],
-                aliases_field_dict.get(field["name"]),
-            )
+            readers_field = readers_field_dict.get(field["name"])
+            if readers_field is None:
+                alias_field = aliases_field_dict.get(field["name"])
+                # An alias must not claim a reader field when the writer also
+                # has a field with that reader field's own name. Otherwise the
+                # result depends on the order of the writer's fields.
+                if (
+                    alias_field is not None
+                    and alias_field["name"] not in writer_field_names
+                ):
+                    readers_field = alias_field
             if readers_field:
                 readers_field_name = readers_field["name"]
                 record[readers_field_name] = _read_data(
