@@ -1,5 +1,7 @@
 from struct import unpack
 
+from .._read_common import check_zero_byte_items
+
 
 class BinaryDecoder:
     """Decoder for the avro binary format.
@@ -16,6 +18,8 @@ class BinaryDecoder:
 
     def __init__(self, fo):
         self.fo = fo
+        # A decoder reads one datum, or the header of a file
+        self._zero_byte_items = 0
 
     def read_null(self):
         """null is written as zero bytes."""
@@ -115,7 +119,7 @@ class BinaryDecoder:
     def read_array_end(self):
         pass
 
-    def _iter_array_or_map(self):
+    def _iter_array_or_map(self, no_bytes=False):
         """Each block consists of a long count value, followed by that many
         array items. A block with count zero indicates the end of the array.
         Each item is encoded per the array's item schema.
@@ -124,12 +128,18 @@ class BinaryDecoder:
         by a long block size, indicating the number of bytes in the block.
         The actual count in this case is the absolute value of the count
         written.
+
+        no_bytes tells that the items take no bytes, so they are limited.
         """
         while self._block_count != 0:
             if self._block_count < 0:
                 self._block_count = -self._block_count
                 # Read block size, unused
                 self.read_long()
+
+            if no_bytes:
+                self._zero_byte_items += self._block_count
+                check_zero_byte_items(self._zero_byte_items)
 
             for i in range(self._block_count):
                 yield

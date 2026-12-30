@@ -1,3 +1,6 @@
+import os
+from warnings import warn
+
 from .schema import extract_record_type
 
 VERSION = 1
@@ -29,8 +32,108 @@ DEFAULT_TYPES = {
 }
 
 
+# Array items that take no bytes, such as null, never run out of input, so only a
+# limit stops a few bytes from asking for an enormous list. The default and the
+# count over a whole datum follow the Python package of Apache Avro.
+MAX_ZERO_BYTE_ITEMS_ENV = "FASTAVRO_MAX_ZERO_BYTE_ITEMS"
+DEFAULT_MAX_ZERO_BYTE_ITEMS = 10_000_000
+
+# Every value of these types takes at least one byte
+TYPES_WITH_BYTES = frozenset(
+    (
+        "boolean",
+        "int",
+        "long",
+        "float",
+        "double",
+        "bytes",
+        "string",
+        "enum",
+        "array",
+        "map",
+        "union",
+        "error_union",
+    )
+)
+
+
 class SchemaResolutionError(Exception):
     pass
+
+
+def _max_zero_byte_items():
+    value = os.environ.get(MAX_ZERO_BYTE_ITEMS_ENV)
+    if value is None:
+        return DEFAULT_MAX_ZERO_BYTE_ITEMS
+    try:
+        limit = int(value)
+    except ValueError:
+        limit = -1
+    if limit < 0:
+        warn(
+            f"Ignoring {MAX_ZERO_BYTE_ITEMS_ENV}={value!r}, "
+            + "it must be an integer that is not negative"
+        )
+        return DEFAULT_MAX_ZERO_BYTE_ITEMS
+    return limit
+
+
+# Looked up only once, because a lookup for each array would slow down the readers
+MAX_ZERO_BYTE_ITEMS = _max_zero_byte_items()
+
+
+def check_zero_byte_items(count):
+    """Raise an error if one datum has too many array items that take no bytes"""
+    if count > MAX_ZERO_BYTE_ITEMS:
+        raise ValueError(
+            f"Cannot read {count} array items that take no bytes in the data, "
+            + f"the limit for one datum is {MAX_ZERO_BYTE_ITEMS}. If the data is "
+            + "valid, raise the limit with the environment variable "
+            + f"{MAX_ZERO_BYTE_ITEMS_ENV}"
+        )
+
+
+def takes_no_bytes(schema, named_schemas):
+    """Whether every value of a schema is encoded as zero bytes, which is the case
+    for null and for records with nothing but such fields.
+
+    The schema can come from the file that is read. So this doesn't call itself,
+    because records can nest without a limit, and it looks up every name that the
+    readers would look up.
+    """
+    record_type = extract_record_type(schema)
+    if record_type in TYPES_WITH_BYTES:
+        return False
+    if record_type == "null":
+        return True
+
+    if record_type == "record":
+        # A quick answer for most records
+        for field in schema["fields"]:
+            if extract_record_type(field["type"]) in TYPES_WITH_BYTES:
+                return False
+
+    pending = [schema]
+    # One look at each schema is enough, and ends the search in a record that
+    # contains itself
+    seen = set()
+    while pending:
+        schema = pending.pop()
+        record_type = extract_record_type(schema)
+        if record_type in TYPES_WITH_BYTES:
+            return False
+        if record_type == "null" or id(schema) in seen:
+            continue
+        if record_type == "record" or record_type == "error":
+            seen.add(id(schema))
+            pending.extend([field["type"] for field in schema["fields"]])
+        elif record_type == "fixed":
+            if schema["size"] > 0:
+                return False
+        else:
+            seen.add(id(schema))
+            pending.append(named_schemas["writer"][record_type])
+    return True
 
 
 def reader_union_candidates(writer_schema, reader_union):
