@@ -1,6 +1,7 @@
 import datetime
 import decimal
 from io import BytesIO
+import os
 import struct
 import time
 from typing import Dict, Union
@@ -16,16 +17,20 @@ from .const import (
     DAYS_PER_MONTH,
 )
 
+is_windows = os.name == "nt"
 epoch = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
 epoch_naive = datetime.datetime(1970, 1, 1)
 
 
 def naive_datetime_to_seconds(data):
     """Seconds since the epoch of a datetime in the local time zone"""
-    try:
-        return int(datetime.datetime.timestamp(data.replace(microsecond=0)))
-    except (OverflowError, OSError, ValueError):
-        pass
+    # On Windows, pre-epoch timestamp() can use the system zone instead of
+    # the process TZ. January 1 local time can also be pre-epoch in UTC.
+    if not is_windows or data.toordinal() > DAYS_SHIFT:
+        try:
+            return int(datetime.datetime.timestamp(data.replace(microsecond=0)))
+        except (OverflowError, OSError, ValueError):
+            pass
     try:
         return int(time.mktime(data.timetuple()))
     except OverflowError:

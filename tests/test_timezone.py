@@ -170,6 +170,48 @@ for data in (datetime(2022, 7, 3), datetime(1960, 1, 1)):
     ]
 
 
+@pytest.mark.parametrize("tz,offset", [("EST5", 5), ("JST-9", -9)])
+def test_naive_early_timestamps_respect_process_timezone(tz, offset):
+    # Use two process zones so the host zone cannot hide the discrepancy.
+    # Read the raw Avro long to check the exact fractional value.
+    code = """
+from datetime import datetime
+from io import BytesIO
+from fastavro import schemaless_reader, schemaless_writer
+
+for data in (datetime(1960, 1, 1, microsecond=123456),
+             datetime(1970, 1, 1, microsecond=123456)):
+    for logical_type in ("timestamp-millis", "timestamp-micros"):
+        buf = BytesIO()
+        schemaless_writer(buf, {"type": "long", "logicalType": logical_type}, data)
+        buf.seek(0)
+        print(schemaless_reader(buf, "long"))
+"""
+    output = subprocess.check_output(
+        [sys.executable, "-c", code], env={**os.environ, "TZ": tz}
+    )
+    expected = []
+    for days in ((datetime.date(1960, 1, 1) - datetime.date(1970, 1, 1)).days, 0):
+        seconds = days * 86400 + offset * 3600
+        expected.extend([seconds * 1000 + 123, seconds * 1000000 + 123456])
+    assert [int(line) for line in output.splitlines()] == expected
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="requires time.tzset()")
+def test_earliest_naive_timestamp(monkeypatch):
+    # At year 1, timestamp()'s local-time lookback can fall outside datetime's
+    # range even when the seconds value is representable as an Avro long.
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TZ", "UTC0")
+            time.tzset()
+            actual = prepare_timestamp_micros(datetime.datetime.min, {})
+    finally:
+        time.tzset()
+    days = (datetime.date.min - datetime.date(1970, 1, 1)).days
+    assert actual == days * 86400 * MCS_PER_SECOND
+
+
 @pytest.mark.skipif(
     not hasattr(time, "tzset") or sys.platform == "win32",
     reason="requires time.tzset()",
