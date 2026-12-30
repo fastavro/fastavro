@@ -54,6 +54,7 @@ ctypedef unsigned long long ulong64
 ctypedef long long long64
 
 cdef long64 LONG_MAX_VALUE = 0x7FFFFFFFFFFFFFFF
+cdef frozenset C_TYPES_WITH_BYTES = TYPES_WITH_BYTES
 
 
 class ReadError(Exception):
@@ -476,13 +477,25 @@ cdef class ZeroByteItemCounter:
         check_zero_byte_items(self.count)
 
 
+cdef bint _takes_no_bytes(items, named_schemas) except -1:
+    """Answers for the most common items without a call to takes_no_bytes"""
+    if isinstance(items, str):
+        if items == "null":
+            return True
+        if items in C_TYPES_WITH_BYTES:
+            return False
+    elif isinstance(items, list):
+        return False
+    return takes_no_bytes(items, named_schemas)
+
+
 cpdef read_array(
     fo,
     writer_schema,
     named_schemas,
     reader_schema=None,
     options={},
-    depth=0,
+    int depth=0,
     ZeroByteItemCounter zero_byte_items=None,
 ):
     """Arrays are encoded as a series of blocks.
@@ -500,16 +513,13 @@ cpdef read_array(
     cdef long64 i
     cdef bint no_bytes
 
+    items = writer_schema["items"]
+    reader_items = reader_schema["items"] if reader_schema else None
+
     read_items = []
 
     block_count = read_long(fo)
-    items = writer_schema["items"]
-    # The first conditions only save the call for most arrays
-    no_bytes = (
-        block_count != 0
-        and not (isinstance(items, str) and items in TYPES_WITH_BYTES)
-        and takes_no_bytes(items, named_schemas)
-    )
+    no_bytes = block_count != 0 and _takes_no_bytes(items, named_schemas)
     if zero_byte_items is None:
         zero_byte_items = ZeroByteItemCounter()
 
@@ -522,34 +532,22 @@ cpdef read_array(
             # Read block size, unused
             read_long(fo)
 
-        if reader_schema:
-            for i in range(block_count):
-                read_items.append(_read_data(
-                    fo,
-                    writer_schema["items"],
-                    named_schemas,
-                    reader_schema["items"],
-                    options,
-                    depth,
-                    zero_byte_items,
-                ))
-        else:
-            for i in range(block_count):
-                read_items.append(_read_data(
-                    fo,
-                    writer_schema["items"],
-                    named_schemas,
-                    None,
-                    options,
-                    depth,
-                    zero_byte_items,
-                ))
+        for i in range(block_count):
+            read_items.append(_read_data(
+                fo,
+                items,
+                named_schemas,
+                reader_items,
+                options,
+                depth,
+                zero_byte_items,
+            ))
         block_count = read_long(fo)
 
     return read_items
 
 
-cpdef skip_array(fo, writer_schema, named_schemas, depth=0, ZeroByteItemCounter zero_byte_items=None):
+cpdef skip_array(fo, writer_schema, named_schemas, int depth=0, ZeroByteItemCounter zero_byte_items=None):
     """Arrays are encoded as a series of blocks.
 
     Each block consists of a long count value, followed by that many array
@@ -566,12 +564,7 @@ cpdef skip_array(fo, writer_schema, named_schemas, depth=0, ZeroByteItemCounter 
 
     block_count = read_long(fo)
     items = writer_schema["items"]
-    # The first conditions only save the call for most arrays
-    no_bytes = (
-        block_count != 0
-        and not (isinstance(items, str) and items in TYPES_WITH_BYTES)
-        and takes_no_bytes(items, named_schemas)
-    )
+    no_bytes = block_count != 0 and _takes_no_bytes(items, named_schemas)
     if zero_byte_items is None:
         zero_byte_items = ZeroByteItemCounter()
 
@@ -584,7 +577,7 @@ cpdef skip_array(fo, writer_schema, named_schemas, depth=0, ZeroByteItemCounter 
             fo.read(block_size)
         else:
             for i in range(block_count):
-                _skip_data(fo, writer_schema["items"], named_schemas, depth, zero_byte_items)
+                _skip_data(fo, items, named_schemas, depth, zero_byte_items)
 
         block_count = read_long(fo)
 
@@ -595,7 +588,7 @@ cpdef read_map(
     named_schemas,
     reader_schema=None,
     options={},
-    depth=0,
+    int depth=0,
     ZeroByteItemCounter zero_byte_items=None,
 ):
     """Maps are encoded as a series of blocks.
@@ -650,7 +643,7 @@ cpdef read_map(
     return read_items
 
 
-cpdef skip_map(fo, writer_schema, named_schemas, depth=0, ZeroByteItemCounter zero_byte_items=None):
+cpdef skip_map(fo, writer_schema, named_schemas, int depth=0, ZeroByteItemCounter zero_byte_items=None):
     """Maps are encoded as a series of blocks.
 
     Each block consists of a long count value, followed by that many key/value
@@ -699,7 +692,7 @@ cpdef read_union(
     named_schemas,
     reader_schema=None,
     options={},
-    depth=0,
+    int depth=0,
     ZeroByteItemCounter zero_byte_items=None,
 ):
     """A union is encoded by first writing a long value indicating the
@@ -775,7 +768,7 @@ cpdef read_union(
         return result
 
 
-cpdef skip_union(fo, writer_schema, named_schemas, depth=0, ZeroByteItemCounter zero_byte_items=None):
+cpdef skip_union(fo, writer_schema, named_schemas, int depth=0, ZeroByteItemCounter zero_byte_items=None):
     """A union is encoded by first writing a long value indicating the
     zero-based position within the union of the schema of its value.
 
@@ -843,7 +836,7 @@ cpdef read_record(
     named_schemas,
     reader_schema=None,
     options={},
-    depth=0,
+    int depth=0,
     ZeroByteItemCounter zero_byte_items=None,
 ):
     """A record is encoded by encoding the values of its fields in the order
@@ -917,7 +910,7 @@ cpdef read_record(
     return record
 
 
-cpdef skip_record(fo, writer_schema, named_schemas, depth=0, ZeroByteItemCounter zero_byte_items=None):
+cpdef skip_record(fo, writer_schema, named_schemas, int depth=0, ZeroByteItemCounter zero_byte_items=None):
     for field in writer_schema["fields"]:
         _skip_data(fo, field["type"], named_schemas, depth, zero_byte_items)
 
@@ -943,7 +936,7 @@ cpdef _read_data(
     named_schemas,
     reader_schema=None,
     options={},
-    depth=0,
+    int depth=0,
     ZeroByteItemCounter zero_byte_items=None,
 ):
     """Read data from file object according to schema."""
@@ -1054,7 +1047,7 @@ cpdef _skip_data(
     fo,
     writer_schema,
     named_schemas,
-    depth=0,
+    int depth=0,
     ZeroByteItemCounter zero_byte_items=None,
 ):
     if depth > 200:
@@ -1199,6 +1192,7 @@ def _iter_avro_records(
     options,
 ):
     cdef int32 i
+    cdef ZeroByteItemCounter zero_byte_items = ZeroByteItemCounter()
 
     sync_marker = header["sync"]
 
@@ -1216,13 +1210,15 @@ def _iter_avro_records(
         block_fo = read_block(fo)
 
         for i in range(block_count):
+            zero_byte_items.count = 0
             yield _read_data(
                 block_fo,
                 writer_schema,
                 named_schemas,
                 reader_schema,
                 options,
-                depth=0,
+                0,
+                zero_byte_items,
             )
 
         skip_sync(fo, sync_marker)

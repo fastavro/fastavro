@@ -1,8 +1,11 @@
 from io import BytesIO
 import json
+import os
+import subprocess
+import sys
 
 import fastavro
-from fastavro import _read_py
+from fastavro import _read_common, _read_py
 from fastavro._read_common import (
     DEFAULT_MAX_ZERO_BYTE_ITEMS,
     MAX_ZERO_BYTE_ITEMS_ENV,
@@ -64,13 +67,15 @@ def array_of(items):
 
 @pytest.fixture
 def limit(monkeypatch):
-    monkeypatch.setenv(MAX_ZERO_BYTE_ITEMS_ENV, "10")
+    monkeypatch.setattr(_read_common, "MAX_ZERO_BYTE_ITEMS", 10)
 
 
 @both_readers
 @pytest.mark.parametrize("count", [DEFAULT_MAX_ZERO_BYTE_ITEMS + 1, (1 << 63) - 1])
 def test_default_limit(read, count, monkeypatch):
-    monkeypatch.delenv(MAX_ZERO_BYTE_ITEMS_ENV, raising=False)
+    monkeypatch.setattr(
+        _read_common, "MAX_ZERO_BYTE_ITEMS", DEFAULT_MAX_ZERO_BYTE_ITEMS
+    )
     data = encode_long(count) + b"\x00"
     with pytest.raises(ValueError, match=MAX_ZERO_BYTE_ITEMS_ENV):
         read(BytesIO(data), array_of("null"))
@@ -274,18 +279,35 @@ def test_skip_array_on_its_own(limit):
         )
 
 
-@both_readers
-@pytest.mark.parametrize("value", ["many", "", "-1", "1.5"])
-def test_invalid_limit_is_ignored(read, value, monkeypatch):
+@pytest.mark.parametrize("value, limit", [("11", 11), ("0", 0)])
+def test_limit_from_environment(value, limit, monkeypatch):
     monkeypatch.setenv(MAX_ZERO_BYTE_ITEMS_ENV, value)
-    schema = array_of("null")
+    assert _read_common._max_zero_byte_items() == limit
+
+
+@pytest.mark.parametrize("value", ["many", "", "-1", "1.5"])
+def test_invalid_limit_is_ignored(value, monkeypatch):
+    monkeypatch.setenv(MAX_ZERO_BYTE_ITEMS_ENV, value)
     with pytest.warns(UserWarning, match=MAX_ZERO_BYTE_ITEMS_ENV):
-        assert read(BytesIO(encode_long(11) + b"\x00"), schema) == [None] * 11
+        limit = _read_common._max_zero_byte_items()
+    assert limit == DEFAULT_MAX_ZERO_BYTE_ITEMS
+
+
+def test_environment_is_used_on_import():
+    code = "from fastavro import _read_common as c; print(c.MAX_ZERO_BYTE_ITEMS)"
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        env={**os.environ, MAX_ZERO_BYTE_ITEMS_ENV: "11"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "11"
 
 
 @both_readers
 def test_limit_of_zero(read, monkeypatch):
-    monkeypatch.setenv(MAX_ZERO_BYTE_ITEMS_ENV, "0")
+    monkeypatch.setattr(_read_common, "MAX_ZERO_BYTE_ITEMS", 0)
     assert read(BytesIO(b"\x00"), array_of("null")) == []
     with pytest.raises(ValueError, match="limit for one datum is 0"):
         read(BytesIO(b"\x02\x00"), array_of("null"))

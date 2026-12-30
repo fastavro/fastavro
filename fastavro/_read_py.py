@@ -375,41 +375,16 @@ def read_array(
     reader_schema=None,
     options={},
 ):
-    if reader_schema:
-
-        def item_reader(decoder, w_schema, r_schema, options):
-            return read_data(
-                decoder,
-                w_schema["items"],
-                named_schemas,
-                r_schema["items"],
-                options,
-            )
-
-    else:
-
-        def item_reader(decoder, w_schema, r_schema, options):
-            return read_data(
-                decoder,
-                w_schema["items"],
-                named_schemas,
-                None,
-                options,
-            )
+    items = writer_schema["items"]
+    reader_items = reader_schema["items"] if reader_schema else None
 
     read_items = []
-    no_bytes = takes_no_bytes(writer_schema["items"], named_schemas)
 
     decoder.read_array_start()
 
-    for item in decoder.iter_array(no_bytes):
+    for item in decoder.iter_array(takes_no_bytes(items, named_schemas)):
         read_items.append(
-            item_reader(
-                decoder,
-                writer_schema,
-                reader_schema,
-                options,
-            )
+            read_data(decoder, items, named_schemas, reader_items, options)
         )
 
     decoder.read_array_end()
@@ -418,12 +393,12 @@ def read_array(
 
 
 def skip_array(decoder, writer_schema, named_schemas):
-    no_bytes = takes_no_bytes(writer_schema["items"], named_schemas)
+    items = writer_schema["items"]
 
     decoder.read_array_start()
 
-    for item in decoder.iter_array(no_bytes):
-        skip_data(decoder, writer_schema["items"], named_schemas)
+    for item in decoder.iter_array(takes_no_bytes(items, named_schemas)):
+        skip_data(decoder, items, named_schemas)
 
     decoder.read_array_end()
 

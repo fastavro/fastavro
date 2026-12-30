@@ -23,3 +23,5 @@ Other arrays are not limited.
 Set the environment variable ``FASTAVRO_MAX_ZERO_BYTE_ITEMS`` to change the limit::
 
     FASTAVRO_MAX_ZERO_BYTE_ITEMS=50000000 python read_my_data.py
+
+The variable is read once, when fastavro is imported.

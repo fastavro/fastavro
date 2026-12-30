@@ -78,14 +78,18 @@ def _max_zero_byte_items():
     return limit
 
 
+# Looked up only once, because a lookup for each array would slow down the readers
+MAX_ZERO_BYTE_ITEMS = _max_zero_byte_items()
+
+
 def check_zero_byte_items(count):
     """Raise an error if one datum has too many array items that take no bytes"""
-    limit = _max_zero_byte_items()
-    if count > limit:
+    if count > MAX_ZERO_BYTE_ITEMS:
         raise ValueError(
             f"Cannot read {count} array items that take no bytes in the data, "
-            + f"the limit for one datum is {limit}. If the data is valid, raise "
-            + f"the limit with the environment variable {MAX_ZERO_BYTE_ITEMS_ENV}"
+            + f"the limit for one datum is {MAX_ZERO_BYTE_ITEMS}. If the data is "
+            + "valid, raise the limit with the environment variable "
+            + f"{MAX_ZERO_BYTE_ITEMS_ENV}"
         )
 
 
