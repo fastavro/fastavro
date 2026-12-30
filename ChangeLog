@@ -1,3 +1,16 @@
+2026-12-30 version 1.16.0
+* Limit array items that take no bytes (@fas89  in PR #979)
+* Persist external named schemas in Avro container headers (@codebygarrysingh in PR #945)
+* Use the union branch that a default matches when reading (@himavanthkar  in PR #973)
+* Accept the same float and double defaults in both schema forms (@BarisCeyhun26 in PR #976)
+* Report invalid logical values as validation failures in validate() (@baimocn in PR #972)
+* Prefer a bytes or fixed branch over an array for bytes (@himavanthkar in PR #970)
+* Return the type name from fullname for primitive schemas (@leninworld in PR #971)
+* Do not write an exactly matching record as a map (@naslouby-salahe  in PR #962)
+* Support the uuid logical type on fixed of size 16 (@leninworld in PR #957)
+* Write naive datetimes as local time on Windows too (@SpiliosDimakopoulos in PR #968)
+
+
 2026-12-28 version 1.15.0
 * Ensure that a recursion issue is raised as an error rather than a segfault(@scottbelden and @WiredMind2 in PR #966)
 * Reject decimal schemas without positive precision and invalid fixed sizes⁠ (@baimocn in PR #965)
