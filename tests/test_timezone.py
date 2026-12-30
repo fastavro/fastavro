@@ -3,6 +3,7 @@ from io import BytesIO
 import os
 import subprocess
 import sys
+import time
 
 import fastavro
 from fastavro.const import MCS_PER_SECOND, MLS_PER_SECOND
@@ -167,6 +168,69 @@ for data in (datetime(2022, 7, 3), datetime(1960, 1, 1)):
         "2022-07-03 04:00:00+00:00",
         "1960-01-01 05:00:00+00:00",
     ]
+
+
+@pytest.mark.skipif(
+    not hasattr(time, "tzset") or sys.platform == "win32",
+    reason="requires time.tzset()",
+)
+@pytest.mark.parametrize("logical_type", ["timestamp-millis", "timestamp-micros"])
+def test_naive_datetime_fold(logical_type):
+    """https://github.com/fastavro/fastavro/issues/974"""
+    ts_schema = {"type": "long", "logicalType": logical_type}
+    dt0 = datetime.datetime(2022, 11, 6, 1, 30, 0, 123000, fold=0)
+    dt1 = datetime.datetime(2022, 11, 6, 1, 30, 0, 123000, fold=1)
+
+    previous_tz = os.environ.get("TZ")
+    os.environ["TZ"] = "EST5EDT,M3.2.0/2,M11.1.0/2"
+    time.tzset()
+    try:
+        res0 = deserialize(ts_schema, serialize(ts_schema, dt0))
+        res1 = deserialize(ts_schema, serialize(ts_schema, dt1))
+    finally:
+        if previous_tz is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = previous_tz
+        time.tzset()
+
+    assert res0 == datetime.datetime(2022, 11, 6, 5, 30, 0, 123000, tzinfo=timezone.utc)
+    assert res1 == datetime.datetime(2022, 11, 6, 6, 30, 0, 123000, tzinfo=timezone.utc)
+    assert res1 - res0 == datetime.timedelta(hours=1)
+
+
+@pytest.mark.skipif(
+    not hasattr(time, "tzset") or sys.platform == "win32",
+    reason="requires time.tzset()",
+)
+def test_prepare_naive_datetime_fold():
+    """https://github.com/fastavro/fastavro/issues/974"""
+    dt0 = datetime.datetime(2022, 11, 6, 1, 30, 0, 123000, fold=0)
+    dt1 = datetime.datetime(2022, 11, 6, 1, 30, 0, 123000, fold=1)
+    millis_schema = {"type": "long", "logicalType": "timestamp-millis"}
+    micros_schema = {"type": "long", "logicalType": "timestamp-micros"}
+
+    previous_tz = os.environ.get("TZ")
+    os.environ["TZ"] = "EST5EDT,M3.2.0/2,M11.1.0/2"
+    time.tzset()
+    try:
+        ms0 = prepare_timestamp_millis(dt0, millis_schema)
+        ms1 = prepare_timestamp_millis(dt1, millis_schema)
+        us0 = prepare_timestamp_micros(dt0, micros_schema)
+        us1 = prepare_timestamp_micros(dt1, micros_schema)
+    finally:
+        if previous_tz is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = previous_tz
+        time.tzset()
+
+    assert ms0 == 1667712600123
+    assert ms1 == 1667716200123
+    assert ms1 - ms0 == 3600 * MLS_PER_SECOND
+    assert us0 == 1667712600123000
+    assert us1 == 1667716200123000
+    assert us1 - us0 == 3600 * MCS_PER_SECOND
 
 
 def test_prepare_timestamp_micros():

@@ -23,6 +23,10 @@ epoch_naive = datetime.datetime(1970, 1, 1)
 def naive_datetime_to_seconds(data):
     """Seconds since the epoch of a datetime in the local time zone"""
     try:
+        return int(datetime.datetime.timestamp(data.replace(microsecond=0)))
+    except (OverflowError, OSError, ValueError):
+        pass
+    try:
         return int(time.mktime(data.timetuple()))
     except OverflowError:
         # On Windows, mktime does not support pre-epoch, so use the standard

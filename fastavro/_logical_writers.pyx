@@ -38,6 +38,11 @@ cdef long64 naive_datetime_to_seconds(object data) except? -1:
     cdef tm time_tuple
     cdef long64 seconds
 
+    try:
+        return <long64>int(datetime.datetime.timestamp(data.replace(microsecond=0)))
+    except (OverflowError, OSError, ValueError):
+        pass
+
     tt = data.timetuple()
     time_tuple.tm_sec = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 5)))
     time_tuple.tm_min = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 4)))
