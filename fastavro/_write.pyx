@@ -419,7 +419,14 @@ cdef write_union(bytearray fo, datum, schema, dict named_schemas, fname, dict op
                         options=options,
                     )
                 except (ValidationError, ValueError) as e:
-                    conversion_error = e
+                    # Keep a logical type conversion failure (kept as the
+                    # ValidationError's cause) as the direct cause.
+                    if isinstance(e, ValidationError) and isinstance(
+                        e.__cause__, ValueError
+                    ):
+                        conversion_error = e.__cause__
+                    else:
+                        conversion_error = e
             field = f"on field {fname}" if fname else ""
             raise ValueError(
                 f"{repr(datum)} (type {pytype}) do not match {schema} {field}"
