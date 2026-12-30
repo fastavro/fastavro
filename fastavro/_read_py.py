@@ -34,6 +34,7 @@ from ._read_common import (
     HEADER_SCHEMA,
     missing_codec_lib,
     reader_union_candidates,
+    takes_no_bytes,
     union_default_branch,
 )
 from .const import NAMED_TYPES, AVRO_TYPES
@@ -397,10 +398,11 @@ def read_array(
             )
 
     read_items = []
+    no_bytes = takes_no_bytes(writer_schema["items"], named_schemas)
 
     decoder.read_array_start()
 
-    for item in decoder.iter_array():
+    for item in decoder.iter_array(no_bytes):
         read_items.append(
             item_reader(
                 decoder,
@@ -416,9 +418,11 @@ def read_array(
 
 
 def skip_array(decoder, writer_schema, named_schemas):
+    no_bytes = takes_no_bytes(writer_schema["items"], named_schemas)
+
     decoder.read_array_start()
 
-    for item in decoder.iter_array():
+    for item in decoder.iter_array(no_bytes):
         skip_data(decoder, writer_schema["items"], named_schemas)
 
     decoder.read_array_end()
@@ -716,7 +720,6 @@ READERS = {
     "error_union": read_union,
     "record": read_record,
     "error": read_record,
-    "request": read_record,
 }
 
 SKIPS = {
@@ -736,7 +739,6 @@ SKIPS = {
     "error_union": skip_union,
     "record": skip_record,
     "error": skip_record,
-    "request": skip_record,
 }
 
 

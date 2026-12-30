@@ -236,7 +236,8 @@ class AvroJSONDecoder:
         self._parser.advance(ArrayEnd())
         self._pop()
 
-    def iter_array(self):
+    def iter_array(self, no_bytes=False):
+        # Every item takes some text in JSON, so no_bytes doesn't matter here
         while len(self._current) > 0:
             self._push()
             self._current = self._current.pop(0)
