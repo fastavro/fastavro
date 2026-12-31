@@ -5,6 +5,7 @@ import random
 from string import ascii_letters
 from typing import Any, Iterator, Dict, List, cast
 
+from ._read_common import union_default_branch
 from .const import (
     INT_MIN_VALUE,
     INT_MAX_VALUE,
@@ -179,6 +180,24 @@ def generate_many(schema: Schema, count: int) -> Iterator[Any]:
         yield gen_data(parsed_schema, named_schemas)
 
 
+# Properties that change how data is read and written, but don't name anything
+LOGICAL_TYPE_PROPERTIES = ("precision", "scale")
+LOGICAL_TYPES = frozenset(
+    (
+        "date",
+        "decimal",
+        "duration",
+        "local-timestamp-micros",
+        "local-timestamp-millis",
+        "time-micros",
+        "time-millis",
+        "timestamp-micros",
+        "timestamp-millis",
+        "uuid",
+    )
+)
+
+
 def anonymize_schema(schema: Schema) -> Schema:
     """Returns an anonymized schema
 
@@ -221,6 +240,12 @@ def _anonymize_schema(schema: Schema, named_schemas: NamedSchemas) -> Schema:
         if "doc" in schema:
             parsed_schema["doc"] = _md5(schema["doc"])
 
+        if schema.get("logicalType") in LOGICAL_TYPES:
+            parsed_schema["logicalType"] = schema["logicalType"]
+            for key in LOGICAL_TYPE_PROPERTIES:
+                if key in schema:
+                    parsed_schema[key] = schema[key]
+
         if schema_type == "array":
             parsed_schema["items"] = _anonymize_schema(schema["items"], named_schemas)
 
@@ -232,6 +257,8 @@ def _anonymize_schema(schema: Schema, named_schemas: NamedSchemas) -> Schema:
             parsed_schema["symbols"] = [
                 f"A_{_md5(symbol)}" for symbol in schema["symbols"]
             ]
+            if "default" in schema:
+                parsed_schema["default"] = f"A_{_md5(schema['default'])}"
 
         elif schema_type == "fixed":
             parsed_schema["name"] = f"A_{_md5(schema['name'])}"
@@ -250,6 +277,43 @@ def _anonymize_schema(schema: Schema, named_schemas: NamedSchemas) -> Schema:
         return parsed_schema
 
 
+def _anonymize_default(
+    schema: Schema, default: Any, named_schemas: NamedSchemas
+) -> Any:
+    """Rename the enum symbols and record fields in a default, as in the schema"""
+    record_type = extract_record_type(schema)
+
+    if record_type == "union":
+        branch: Schema = union_default_branch(  # type: ignore[no-untyped-call]
+            schema, default, named_schemas
+        )
+        return _anonymize_default(branch, default, named_schemas)
+    elif record_type in named_schemas:
+        return _anonymize_default(named_schemas[record_type], default, named_schemas)
+    elif record_type == "enum":
+        return f"A_{_md5(default)}"
+    elif record_type == "array":
+        items = cast(Dict[str, Schema], schema)["items"]
+        return [_anonymize_default(items, item, named_schemas) for item in default]
+    elif record_type == "map":
+        values = cast(Dict[str, Schema], schema)["values"]
+        return {
+            key: _anonymize_default(values, value, named_schemas)
+            for key, value in default.items()
+        }
+    elif record_type == "record" or record_type == "error":
+        fields = cast(Dict[str, Any], schema)["fields"]
+        return {
+            _md5(field["name"]): _anonymize_default(
+                field["type"], default[field["name"]], named_schemas
+            )
+            for field in fields
+            if field["name"] in default
+        }
+    else:
+        return default
+
+
 def anonymize_field(
     field: Dict[str, Any], named_schemas: NamedSchemas
 ) -> Dict[str, Any]:
@@ -260,9 +324,9 @@ def anonymize_field(
     if "aliases" in field:
         parsed_field["aliases"] = [_md5(alias) for alias in field["aliases"]]
     if "default" in field:
-        parsed_field["default"] = field["default"]
-
-    # TODO: Defaults for enums should be hashed. Maybe others too?
+        parsed_field["default"] = _anonymize_default(
+            field["type"], field["default"], named_schemas
+        )
 
     parsed_field["name"] = _md5(field["name"])
     parsed_field["type"] = _anonymize_schema(field["type"], named_schemas)
