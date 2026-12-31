@@ -965,6 +965,72 @@ def test_default_union_values():
     assert read_record["country"] == "Argentina"
 
 
+ADDRESS = {
+    "type": "record",
+    "name": "Address",
+    "fields": [
+        {"name": "city", "type": ["string", "null"]},
+        {"name": "zip", "type": ["null", "string"], "default": None},
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    "field_type,default,expected",
+    [
+        (ADDRESS, {"city": "Rome"}, {"city": "Rome", "zip": None}),
+        (ADDRESS, {"city": None}, {"city": None, "zip": None}),
+        ([ADDRESS, "null"], {"city": "Rome"}, {"city": "Rome", "zip": None}),
+        ({"type": "array", "items": ["int", "null"]}, [1, None, 2], [1, None, 2]),
+        ({"type": "map", "values": ["bytes", "null"]}, {"a": "\u00ff"}, {"a": b"\xff"}),
+        (["null", {"type": "array", "items": ["int", "string"]}], ["a", 1], ["a", 1]),
+        (
+            {
+                "type": "record",
+                "name": "Trip",
+                "fields": [
+                    {"name": "start", "type": ADDRESS},
+                    {"name": "stops", "type": {"type": "array", "items": ["Address"]}},
+                ],
+            },
+            {"start": {"city": "Rome"}, "stops": [{"city": "Oslo"}]},
+            {
+                "start": {"city": "Rome", "zip": None},
+                "stops": [{"city": "Oslo", "zip": None}],
+            },
+        ),
+    ],
+)
+def test_default_with_nested_union_values(field_type, default, expected):
+    """Unlike the JSON data, a default does not name the branch of a union"""
+    schema = {
+        "type": "record",
+        "name": "test_default_with_nested_union_values",
+        "fields": [
+            {"name": "id", "type": "int"},
+            {"name": "value", "type": field_type, "default": default},
+        ],
+    }
+    fo = StringIO('{"id": 1}\n{"id": 2}')
+    assert list(json_reader(fo, schema)) == [
+        {"id": 1, "value": expected},
+        {"id": 2, "value": expected},
+    ]
+
+
+@pytest.mark.parametrize("field_type", ["float", ["double", "string"]])
+@pytest.mark.parametrize("default", [5, "Infinity"])
+def test_default_float_values(field_type, default):
+    schema = {
+        "type": "record",
+        "name": "test_default_float_values",
+        "fields": [{"name": "value", "type": field_type, "default": default}],
+    }
+    (record,) = json_reader(StringIO("{}"), schema)
+    assert record["value"] == float(default)
+    assert isinstance(record["value"], float)
+
+
 def test_all_default_values():
     """https://github.com/fastavro/fastavro/issues/485"""
     default_boolean = True
