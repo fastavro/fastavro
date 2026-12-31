@@ -1,7 +1,7 @@
 import array
 import numbers
 from collections.abc import Mapping, Sequence
-from typing import Any, Iterable
+from typing import Any, Iterable, List
 
 from .const import (
     INT_MAX_VALUE,
@@ -95,8 +95,47 @@ def _validate_enum(datum, schema, **kwargs):
     return datum in schema["symbols"]
 
 
+def _collect_errors(errors, datum, schema, named_schemas, field, options):
+    """Validate one value, adding its errors to the list instead of raising."""
+    if datum is NoValue:
+        datum = None
+        if options.get("strict"):
+            errors.append(ValidationErrorData(datum, schema, field))
+            return
+
+    try:
+        _validate(
+            datum,
+            schema=schema,
+            named_schemas=named_schemas,
+            field=field,
+            raise_errors=True,
+            options=options,
+        )
+    except ValidationError as e:
+        errors.extend(e.errors)
+    except ValueError:
+        # As in a union, a value that cannot be checked is not of this type
+        errors.append(ValidationErrorData(datum, schema, field))
+
+
 def _validate_array(datum, schema, named_schemas, parent_ns, raise_errors, options):
     """Check that the data list values all match schema['items']."""
+    if (
+        raise_errors
+        and not options.get("fail_fast", True)
+        and isinstance(datum, (Sequence, array.array))
+        and not isinstance(datum, str)
+    ):
+        errors = []
+        for d in datum:
+            _collect_errors(
+                errors, d, schema["items"], named_schemas, parent_ns, options
+            )
+        if errors:
+            raise ValidationError(*errors)
+        return True
+
     return (
         isinstance(datum, (Sequence, array.array))
         and not isinstance(datum, str)
@@ -119,6 +158,22 @@ def _validate_map(datum, schema, named_schemas, parent_ns, raise_errors, options
     Check that the data is a Map(k,v)
     matching values to schema['values'] type.
     """
+    if (
+        raise_errors
+        and not options.get("fail_fast", True)
+        and isinstance(datum, Mapping)
+    ):
+        errors = []
+        if not all(isinstance(k, str) for k in datum):
+            errors.append(ValidationErrorData(datum, schema, parent_ns))
+        for v in datum.values():
+            _collect_errors(
+                errors, v, schema["values"], named_schemas, parent_ns, options
+            )
+        if errors:
+            raise ValidationError(*errors)
+        return True
+
     return (
         isinstance(datum, Mapping)
         and all(isinstance(k, str) for k in datum)
@@ -151,6 +206,26 @@ def _validate_record(datum, schema, named_schemas, parent_ns, raise_errors, opti
     validated as True.
     """
     _, fullname = schema_name(schema, parent_ns)
+    if (
+        raise_errors
+        and not options.get("fail_fast", True)
+        and isinstance(datum, Mapping)
+        and not ("-type" in datum and datum["-type"] != fullname)
+    ):
+        errors = []
+        for f in schema["fields"]:
+            _collect_errors(
+                errors,
+                _get_field_value(datum, f),
+                f["type"],
+                named_schemas,
+                f"{fullname}.{f['name']}",
+                options,
+            )
+        if errors:
+            raise ValidationError(*errors)
+        return True
+
     return (
         isinstance(datum, Mapping)
         and not ("-type" in datum and datum["-type"] != fullname)
@@ -194,6 +269,17 @@ def _validate_union(datum, schema, named_schemas, parent_ns, raise_errors, optio
             return False
 
     errors = []
+    if raise_errors and not options.get("fail_fast", True):
+        for s in schema:
+            branch_errors = []
+            _collect_errors(branch_errors, datum, s, named_schemas, parent_ns, options)
+            if not branch_errors:
+                return True
+            errors.extend(branch_errors)
+        if not errors:
+            errors.append(ValidationErrorData(datum, schema, parent_ns))
+        raise ValidationError(*errors)
+
     conversion_error = None
     for s in schema:
         try:
@@ -272,6 +358,10 @@ def _validate(datum, schema, named_schemas, field, raise_errors, options):
                     # ValueError escape validate(), keeping it as the cause.
                     result = False
                     conversion_error = e
+                except (ArithmeticError, TypeError):
+                    if raise_errors and not options.get("fail_fast", True):
+                        raise ValidationError(ValidationErrorData(datum, schema, field))
+                    raise
 
         validator = VALIDATORS.get(record_type)
         if result is False:
@@ -297,7 +387,8 @@ def _validate(datum, schema, named_schemas, field, raise_errors, options):
         else:
             raise UnknownType(record_type)
 
-    if raise_errors and result is False:
+    # Checking a numpy integer gives a numpy bool, so "is False" is not enough
+    if raise_errors and not result:
         if conversion_error is not None:
             raise ValidationError(
                 ValidationErrorData(datum, schema, field)
@@ -314,6 +405,7 @@ def validate(
     raise_errors: bool = True,
     strict: bool = False,
     disable_tuple_notation: bool = False,
+    fail_fast: bool = True,
 ) -> bool:
     """
     Determine if a python datum is an instance of a schema.
@@ -335,6 +427,11 @@ def validate(
     disable_tuple_notation
         If set to True, tuples will not be treated as a special case. Therefore,
         using a tuple to indicate the type of a record will not work
+    fail_fast
+        If true, validation of a record stops at its first invalid value. If
+        false, the raised ValidationError lists every invalid record field,
+        array item and map value, including values that cannot be converted to
+        their logical type. This has no effect if raise_errors is false
 
 
     Example::
@@ -346,13 +443,25 @@ def validate(
     """
     named_schemas: NamedSchemas = {}
     parsed_schema = parse_schema(schema, named_schemas)
+    options = {
+        "strict": strict,
+        "disable_tuple_notation": disable_tuple_notation,
+        "fail_fast": fail_fast,
+    }
+    if raise_errors and not fail_fast:
+        errors: List[ValidationErrorData] = []
+        _collect_errors(errors, datum, parsed_schema, named_schemas, field, options)
+        if errors:
+            raise ValidationError(*errors)
+        return True
+
     return _validate(
         datum,
         parsed_schema,
         named_schemas,
         field,
         raise_errors,
-        options={"strict": strict, "disable_tuple_notation": disable_tuple_notation},
+        options=options,
     )
 
 
@@ -362,6 +471,7 @@ def validate_many(
     raise_errors: bool = True,
     strict: bool = False,
     disable_tuple_notation: bool = False,
+    fail_fast: bool = True,
 ) -> bool:
     """
     Validate a list of data!
@@ -381,6 +491,11 @@ def validate_many(
     disable_tuple_notation
         If set to True, tuples will not be treated as a special case. Therefore,
         using a tuple to indicate the type of a record will not work
+    fail_fast
+        If true, validation of a record stops at its first invalid value. If
+        false, the raised ValidationError lists every invalid record field,
+        array item and map value, including values that cannot be converted to
+        their logical type. This has no effect if raise_errors is false
 
 
     Example::
@@ -392,9 +507,17 @@ def validate_many(
     """
     named_schemas: NamedSchemas = {}
     parsed_schema = parse_schema(schema, named_schemas)
-    errors = []
+    options = {
+        "strict": strict,
+        "disable_tuple_notation": disable_tuple_notation,
+        "fail_fast": fail_fast,
+    }
+    errors: List[ValidationErrorData] = []
     results = []
     for record in records:
+        if raise_errors and not fail_fast:
+            _collect_errors(errors, record, parsed_schema, named_schemas, "", options)
+            continue
         try:
             results.append(
                 _validate(
@@ -403,10 +526,7 @@ def validate_many(
                     named_schemas,
                     field="",
                     raise_errors=raise_errors,
-                    options={
-                        "strict": strict,
-                        "disable_tuple_notation": disable_tuple_notation,
-                    },
+                    options=options,
                 )
             )
         except ValidationError as e:

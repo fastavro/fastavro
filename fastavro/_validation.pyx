@@ -76,6 +76,37 @@ cdef inline bint validate_enum(datum, dict schema):
     return datum in schema["symbols"]
 
 
+cdef collect_errors(
+    list errors,
+    object datum,
+    object schema,
+    dict named_schemas,
+    str field,
+    dict options,
+):
+    """Validate one value, adding its errors to the list instead of raising."""
+    if datum is NoValue:
+        datum = None
+        if options.get("strict"):
+            errors.append(ValidationErrorData(datum, schema, field))
+            return
+
+    try:
+        _validate(
+            datum,
+            schema=schema,
+            named_schemas=named_schemas,
+            field=field,
+            raise_errors=True,
+            options=options,
+        )
+    except ValidationError as e:
+        errors.extend(e.errors)
+    except ValueError:
+        # As in a union, a value that cannot be checked is not of this type
+        errors.append(ValidationErrorData(datum, schema, field))
+
+
 cdef inline bint validate_array(
     datum,
     dict schema,
@@ -86,6 +117,17 @@ cdef inline bint validate_array(
 ) except -1:
     if not isinstance(datum, (Sequence, array.array)) or isinstance(datum, str):
         return False
+
+    cdef list errors
+    if raise_errors and not options.get("fail_fast", True):
+        errors = []
+        for d in datum:
+            collect_errors(
+                errors, d, schema["items"], named_schemas, parent_ns, options
+            )
+        if errors:
+            raise ValidationError(*errors)
+        return True
 
     for d in datum:
         if not _validate(
@@ -111,6 +153,22 @@ cdef inline bint validate_map(
     # initial checks for map type
     if not isinstance(datum, Mapping):
         return False
+
+    cdef list errors
+    if raise_errors and not options.get("fail_fast", True):
+        errors = []
+        for k in datum:
+            if not isinstance(k, str):
+                errors.append(ValidationErrorData(datum, schema, parent_ns))
+                break
+        for v in datum.values():
+            collect_errors(
+                errors, v, schema["values"], named_schemas, parent_ns, options
+            )
+        if errors:
+            raise ValidationError(*errors)
+        return True
+
     for k in datum:
         if not isinstance(k, str):
             return False
@@ -150,6 +208,22 @@ cdef inline bint validate_record(
     _, fullname = schema_name(schema, parent_ns)
     if "-type" in datum and datum["-type"] != fullname:
         return False
+
+    cdef list errors
+    if raise_errors and not options.get("fail_fast", True):
+        errors = []
+        for f in schema["fields"]:
+            collect_errors(
+                errors,
+                _get_field_value(datum, f),
+                f["type"],
+                named_schemas,
+                f"{fullname}.{f['name']}",
+                options,
+            )
+        if errors:
+            raise ValidationError(*errors)
+        return True
 
     for f in schema["fields"]:
         datum_value = _get_field_value(datum, f)
@@ -199,6 +273,18 @@ cdef inline bint validate_union(
             return False
 
     cdef list errors = []
+    cdef list branch_errors
+    if raise_errors and not options.get("fail_fast", True):
+        for s in schema:
+            branch_errors = []
+            collect_errors(branch_errors, datum, s, named_schemas, parent_ns, options)
+            if not branch_errors:
+                return True
+            errors.extend(branch_errors)
+        if not errors:
+            errors.append(ValidationErrorData(datum, schema, parent_ns))
+        raise ValidationError(*errors)
+
     conversion_error = None
     for s in schema:
         try:
@@ -256,6 +342,10 @@ cpdef _validate(
                 # ValueError escape validate(), keeping it as the cause.
                 result = False
                 conversion_error = e
+            except (ArithmeticError, TypeError):
+                if raise_errors and not options.get("fail_fast", True):
+                    raise ValidationError(ValidationErrorData(datum, schema, field))
+                raise
 
     # explicit, so that cython is faster, but only for Base Validators
     if result is False:
@@ -343,16 +433,30 @@ cpdef validate(
     bint raise_errors=True,
     bint strict=False,
     bint disable_tuple_notation=False,
+    bint fail_fast=True,
 ):
     named_schemas = {}
     parsed_schema = parse_schema(schema, named_schemas)
+    options = {
+        "strict": strict,
+        "disable_tuple_notation": disable_tuple_notation,
+        "fail_fast": fail_fast,
+    }
+    cdef list errors
+    if raise_errors and not fail_fast:
+        errors = []
+        collect_errors(errors, datum, parsed_schema, named_schemas, field, options)
+        if errors:
+            raise ValidationError(*errors)
+        return True
+
     return _validate(
         datum,
         parsed_schema,
         named_schemas,
         field,
         raise_errors,
-        options={"strict": strict, "disable_tuple_notation": disable_tuple_notation},
+        options=options,
     )
 
 
@@ -362,13 +466,22 @@ cpdef validate_many(
     bint raise_errors=True,
     bint strict=False,
     bint disable_tuple_notation=False,
+    bint fail_fast=True,
 ):
     cdef bint result
     cdef list errors = []
     cdef list results = []
     named_schemas = {}
     parsed_schema = parse_schema(schema, named_schemas)
+    options = {
+        "strict": strict,
+        "disable_tuple_notation": disable_tuple_notation,
+        "fail_fast": fail_fast,
+    }
     for record in records:
+        if raise_errors and not fail_fast:
+            collect_errors(errors, record, parsed_schema, named_schemas, "", options)
+            continue
         try:
             result = _validate(
                 record,
@@ -376,10 +489,7 @@ cpdef validate_many(
                 named_schemas,
                 field="",
                 raise_errors=raise_errors,
-                options={
-                    "strict": strict,
-                    "disable_tuple_notation": disable_tuple_notation,
-                }
+                options=options,
             )
             results.append(result)
         except ValidationError as e:
