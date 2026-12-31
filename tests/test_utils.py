@@ -64,6 +64,57 @@ def test_generate():
     assert len(list(generate_many(schema, count))) == count
 
 
+@pytest.mark.parametrize(
+    "children",
+    [
+        {"type": "array", "items": "test.Node"},
+        {"type": "map", "values": "test.Node"},
+        ["null", "test.Node"],
+        ["test.Node", "null"],
+        ["test.Node", {"type": "array", "items": "test.Node"}],
+        {
+            "type": "array",
+            "items": {
+                "type": "record",
+                "name": "Edge",
+                "fields": [{"name": "to", "type": "Node"}],
+            },
+        },
+    ],
+)
+def test_generate_recursive_schema(children):
+    schema = {
+        "type": "record",
+        "name": "Node",
+        "namespace": "test",
+        "fields": [
+            {"name": "value", "type": "int"},
+            {"name": "children", "type": children},
+            {"name": "other", "type": ["null", "Node"]},
+        ],
+    }
+
+    for record in generate_many(schema, 20):
+        bio = BytesIO()
+        schemaless_writer(bio, schema, record)
+        bio.seek(0)
+        assert schemaless_reader(bio, schema, None) == record
+
+
+def test_generate_recursive_schema_nests_records():
+    schema = {
+        "type": "record",
+        "name": "Folder",
+        "fields": [{"name": "folders", "type": {"type": "array", "items": "Folder"}}],
+    }
+
+    record = generate_one(schema)
+
+    assert len(record["folders"]) == 10
+    assert len(record["folders"][0]["folders"]) == 10
+    assert record["folders"][0]["folders"][0] == {"folders": []}
+
+
 def test_anonymize():
     schema = {
         "type": "record",

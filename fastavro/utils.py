@@ -3,7 +3,7 @@ import uuid
 from hashlib import md5
 import random
 from string import ascii_letters
-from typing import Any, Iterator, Dict, List, cast
+from typing import AbstractSet, Any, Iterator, Dict, List, Tuple, cast
 
 from .const import (
     INT_MIN_VALUE,
@@ -22,6 +22,8 @@ from ._schema_common import PRIMITIVES
 MAX_TIMESTAMP_MILLIS = 2**45
 # high timestamp in the year 3111
 MAX_TIMESTAMP_MICROS = 2**55
+# how many times a generated record can be inside a record of the same type
+MAX_RECURSION = 2
 
 
 def _md5(string: str) -> str:
@@ -32,7 +34,52 @@ def _gen_utf8() -> str:
     return "".join(random.choices(ascii_letters, k=10))
 
 
-def gen_data(schema: Schema, named_schemas: NamedSchemas) -> Any:
+def _can_contain(
+    schema: Schema, names: AbstractSet[str], named_schemas: NamedSchemas
+) -> bool:
+    """Whether data of a schema can have one of the named records inside it"""
+    pending = [schema]
+    seen = set()
+    while pending:
+        schema = pending.pop()
+        record_type = extract_record_type(schema)
+        if record_type in ("union", "error_union"):
+            pending.extend(schema)
+        elif record_type == "array":
+            pending.append(cast(Dict[str, Any], schema)["items"])
+        elif record_type == "map":
+            pending.append(cast(Dict[str, Any], schema)["values"])
+        elif record_type in ("record", "error"):
+            record_schema = cast(Dict[str, Any], schema)
+            if record_schema["name"] in names:
+                return True
+            if record_schema["name"] not in seen:
+                seen.add(record_schema["name"])
+                pending.extend(field["type"] for field in record_schema["fields"])
+        elif record_type in named_schemas:
+            pending.append(named_schemas[record_type])
+    return False
+
+
+def _finite_branches(
+    union: List[Schema], names: AbstractSet[str], named_schemas: NamedSchemas
+) -> List[Schema]:
+    """The branches of a union that don't need any of the named records"""
+    return [
+        schema
+        for schema in union
+        if extract_record_type(schema) in ("array", "map")
+        or not _can_contain(schema, names, named_schemas)
+    ] or union
+
+
+def gen_data(
+    schema: Schema, named_schemas: NamedSchemas, _parents: Tuple[str, ...] = ()
+) -> Any:
+    # A recursive schema has to end somewhere, so these records get no more
+    # records of their own type
+    full = frozenset(name for name in _parents if _parents.count(name) > MAX_RECURSION)
+
     record_type = extract_record_type(schema)
     logical_type = extract_logical_type(schema)
 
@@ -85,26 +132,35 @@ def gen_data(schema: Schema, named_schemas: NamedSchemas) -> Any:
         return enum_schema["symbols"][real_index]
     elif record_type == "array":
         array_schema = cast(Dict[str, Schema], schema)
-        return [gen_data(array_schema["items"], named_schemas) for _ in range(10)]
+        if full and _can_contain(array_schema["items"], full, named_schemas):
+            return []
+        return [
+            gen_data(array_schema["items"], named_schemas, _parents) for _ in range(10)
+        ]
     elif record_type == "map":
         map_schema = cast(Dict[str, Schema], schema)
+        if full and _can_contain(map_schema["values"], full, named_schemas):
+            return {}
         return {
-            _gen_utf8(): gen_data(map_schema["values"], named_schemas)
+            _gen_utf8(): gen_data(map_schema["values"], named_schemas, _parents)
             for _ in range(10)
         }
     elif record_type == "union" or record_type == "error_union":
         union_schema = cast(List[Schema], schema)
+        if full:
+            union_schema = _finite_branches(union_schema, full, named_schemas)
         real_index = random.randint(0, len(union_schema) - 1)
-        return gen_data(union_schema[real_index], named_schemas)
+        return gen_data(union_schema[real_index], named_schemas, _parents)
     elif record_type == "record" or record_type == "error":
         record_schema = cast(Dict[str, Any], schema)
+        _parents += (record_schema["name"],)
         return {
-            field["name"]: gen_data(field["type"], named_schemas)
+            field["name"]: gen_data(field["type"], named_schemas, _parents)
             for field in record_schema["fields"]
         }
     else:
         named_schema = cast(str, schema)
-        return gen_data(named_schemas[named_schema], named_schemas)
+        return gen_data(named_schemas[named_schema], named_schemas, _parents)
 
 
 def generate_one(schema: Schema) -> Any:
