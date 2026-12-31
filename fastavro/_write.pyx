@@ -823,7 +823,13 @@ cdef class Writer:
     def write(self, record):
         if self.validate_fn:
             self.validate_fn(record, self.schema, self._named_schemas, "", True, self.options)
-        write_data(self.io.value, record, self.schema, self._named_schemas, "", self.options)
+        cdef Py_ssize_t start = len(self.io.value)
+        try:
+            write_data(self.io.value, record, self.schema, self._named_schemas, "", self.options)
+        except BaseException:
+            # A failed record may already have written some fields to the block.
+            del self.io.value[start:]
+            raise
         self.block_count += 1
         if self.io.tell() >= self.sync_interval:
             self.dump()

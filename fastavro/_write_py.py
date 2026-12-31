@@ -661,9 +661,19 @@ class Writer(GenericWriter):
             self.validate_fn(
                 record, self.schema, self._named_schemas, "", True, self.options
             )
-        write_data(self.io, record, self.schema, self._named_schemas, "", self.options)
+        block = self.io._fo
+        start = block.tell()
+        try:
+            write_data(
+                self.io, record, self.schema, self._named_schemas, "", self.options
+            )
+        except BaseException:
+            # A failed record may already have written some fields to the block.
+            block.seek(start, SEEK_SET)
+            block.truncate()
+            raise
         self.block_count += 1
-        if self.io._fo.tell() >= self.sync_interval:
+        if block.tell() >= self.sync_interval:
             self.dump()
 
     def write_block(self, block):
