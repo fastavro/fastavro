@@ -426,6 +426,4 @@ def test_alias_still_used_when_writer_has_no_field_with_reader_name():
         "fields": [{"name": "full_name", "type": "string", "aliases": ["name"]}],
     }
     old_schema = {"type": "record", "name": "User", "fields": [name]}
-    assert roundtrip(old_schema, [{"name": "Al"}], new_schema) == [
-        {"full_name": "Al"}
-    ]
+    assert roundtrip(old_schema, [{"name": "Al"}], new_schema) == [{"full_name": "Al"}]
