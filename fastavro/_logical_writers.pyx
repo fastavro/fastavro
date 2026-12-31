@@ -38,6 +38,14 @@ cdef long64 naive_datetime_to_seconds(object data) except? -1:
     cdef tm time_tuple
     cdef long64 seconds
 
+    # On Windows, pre-epoch timestamp() can use the system zone instead of
+    # the process TZ. January 1 local time can also be pre-epoch in UTC.
+    if not is_windows or data.toordinal() > const.DAYS_SHIFT:
+        try:
+            return <long64>int(datetime.datetime.timestamp(data.replace(microsecond=0)))
+        except (OverflowError, OSError, ValueError):
+            pass
+
     tt = data.timetuple()
     time_tuple.tm_sec = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 5)))
     time_tuple.tm_min = PyLong_AsLong(<object>(PyTuple_GET_ITEM(tt, 4)))
