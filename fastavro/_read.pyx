@@ -786,8 +786,21 @@ cpdef _read_default_value(schema, default, named_schemas):
     This mirrors what happens when the value is read off the wire. In
     particular, per the Avro spec the JSON default for ``bytes`` and ``fixed``
     is a string where each character stands for one byte (ISO-8859-1), so it
-    must be encoded to ``bytes`` rather than returned verbatim as ``str``.
+    must be encoded to ``bytes`` rather than returned verbatim as ``str``. A
+    logical type is then applied like for any other value.
     """
+    value = _read_plain_default_value(schema, default, named_schemas)
+
+    if isinstance(schema, dict) and "logicalType" in schema:
+        fn = LOGICAL_READERS.get(extract_logical_type(schema))
+        if fn:
+            return fn(value, schema, schema)
+
+    return value
+
+
+cdef _read_plain_default_value(schema, default, named_schemas):
+    """Convert a default value without applying the logical type of the schema"""
     record_type = extract_record_type(schema)
 
     if record_type in ("bytes", "fixed"):

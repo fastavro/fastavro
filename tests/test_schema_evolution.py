@@ -1,5 +1,8 @@
+import datetime
+from decimal import Decimal
 import math
 import re
+import uuid
 
 from fastavro import writer as fastavro_writer
 from fastavro.read import SchemaResolutionError
@@ -1384,6 +1387,77 @@ def test_evolution_float_and_double_defaults_are_floats(reader):
     assert decoded["arr"][1] == 2.0
     assert isinstance(decoded["arr"][1], float)
     assert decoded["name"] == "NaN"
+
+
+UTC = datetime.timezone.utc
+UUID_STRING = "a4818e1e-8e59-11eb-8dcd-0242ac130003"
+DATE = {"type": "int", "logicalType": "date"}
+DECIMAL = {"type": "bytes", "logicalType": "decimal", "precision": 4, "scale": 2}
+FIXED_DECIMAL = {
+    "type": "fixed",
+    "name": "Price",
+    "size": 2,
+    "logicalType": "decimal",
+    "precision": 4,
+    "scale": 2,
+}
+
+
+@pytest.mark.parametrize(
+    "reader", [fastavro.schemaless_reader, _read_py.schemaless_reader]
+)
+@pytest.mark.parametrize(
+    "field_type,default,expected",
+    [
+        (DATE, 1, datetime.date(1970, 1, 2)),
+        (
+            {"type": "long", "logicalType": "timestamp-millis"},
+            1500,
+            datetime.datetime(1970, 1, 1, 0, 0, 1, 500000, tzinfo=UTC),
+        ),
+        ({"type": "long", "logicalType": "time-micros"}, 7, datetime.time(0, 0, 0, 7)),
+        (
+            {"type": "string", "logicalType": "uuid"},
+            UUID_STRING,
+            uuid.UUID(UUID_STRING),
+        ),
+        (DECIMAL, "\u0001\u00ff", Decimal("5.11")),
+        (FIXED_DECIMAL, "\u00ff\u00ff", Decimal("-0.01")),
+        (["null", DATE], 1, datetime.date(1970, 1, 2)),
+        (["null", DATE], None, None),
+        ({"type": "array", "items": DATE}, [0], [datetime.date(1970, 1, 1)]),
+        ({"type": "map", "values": DECIMAL}, {"a": "\u0001"}, {"a": Decimal("0.01")}),
+        (
+            {
+                "type": "record",
+                "name": "Item",
+                "fields": [
+                    {"name": "price", "type": FIXED_DECIMAL},
+                    {"name": "old_price", "type": "Price", "default": "\u0000\u0002"},
+                ],
+            },
+            {"price": "\u0000\u0001"},
+            {"price": Decimal("0.01"), "old_price": Decimal("0.02")},
+        ),
+        ({"type": "int", "logicalType": "unknown"}, 1, 1),
+    ],
+)
+def test_evolution_defaults_use_logical_types(reader, field_type, default, expected):
+    """A default has the same type as a value that is read from the data"""
+    writer_schema = {"type": "record", "name": "TestRecord", "fields": []}
+    reader_schema = {
+        "type": "record",
+        "name": "TestRecord",
+        "fields": [{"name": "value", "type": field_type, "default": default}],
+    }
+
+    with BytesIO() as bio:
+        fastavro.schemaless_writer(bio, writer_schema, {})
+        bio.seek(0)
+        decoded = reader(bio, writer_schema, reader_schema)
+
+    assert decoded == {"value": expected}
+    assert type(decoded["value"]) is type(expected)
 
 
 RECORD_A = {
