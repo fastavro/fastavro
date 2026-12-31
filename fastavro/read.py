@@ -14,7 +14,9 @@ MAGIC = _read_common.MAGIC
 BLOCK_READERS = _read.BLOCK_READERS
 
 # Public API
-reader = iter_avro = _read.reader
+# Keep the assignments separate so mypy recognizes both names as type aliases.
+reader = _read.reader
+iter_avro = reader
 block_reader = _read.block_reader
 schemaless_reader = _read.schemaless_reader
 json_reader = json_read.json_reader
