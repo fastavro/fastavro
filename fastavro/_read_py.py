@@ -599,6 +599,56 @@ def _read_default_value(schema, default, named_schemas):
         return default
 
 
+def _match_reused_name(field, writer_names, matches):
+    # The name may have been reused: if c was renamed to d and then b to c, the
+    # writer's c is read into d and its b into c
+    found_by = {}
+    queue = [(field, None)]
+    for f, current in queue:
+        for alias in f.get("aliases", ()):
+            if alias not in writer_names or alias in found_by:
+                continue
+            found_by[alias] = (f, current)
+            if alias in matches:
+                queue.append((matches[alias], alias))
+                continue
+            while alias is not None:
+                f, current = found_by[alias]
+                matches[alias] = f
+                alias = current
+            return
+    # None of these can become free, so the other fields need not try them
+    writer_names.difference_update(found_by)
+
+
+def _match_fields(writer_fields, reader_fields):
+    """Return the reader's field that each of the writer's fields is read into
+
+    A reader's field takes the writer's field with its name, or else the first of
+    its aliases that is free. The order of the writer's fields does not matter.
+    """
+    writer_names = {f["name"] for f in writer_fields}
+    matches = {f["name"]: f for f in reader_fields if f["name"] in writer_names}
+    if len(matches) == len(reader_fields):
+        return matches
+
+    unmatched = []
+    # If several fields have the same alias, the last one gets it
+    for field in reversed(reader_fields):
+        if field["name"] not in matches:
+            aliases = [a for a in field.get("aliases", ()) if a in writer_names]
+            for alias in aliases:
+                if alias not in matches:
+                    matches[alias] = field
+                    break
+            else:
+                if aliases:
+                    unmatched.append(field)
+    for field in unmatched:
+        _match_reused_name(field, writer_names, matches)
+    return matches
+
+
 def read_record(
     decoder,
     writer_schema,
@@ -635,33 +685,24 @@ def read_record(
                 options,
             )
     else:
-        readers_field_dict = {}
-        aliases_field_dict = {}
-        for f in reader_schema["fields"]:
-            readers_field_dict[f["name"]] = f
-            for alias in f.get("aliases", []):
-                aliases_field_dict[alias] = f
-
+        matches = _match_fields(writer_schema["fields"], reader_schema["fields"])
         for field in writer_schema["fields"]:
-            readers_field = readers_field_dict.get(
-                field["name"],
-                aliases_field_dict.get(field["name"]),
-            )
+            readers_field = matches.get(field["name"])
             if readers_field:
-                readers_field_name = readers_field["name"]
-                record[readers_field_name] = read_data(
+                record[readers_field["name"]] = read_data(
                     decoder,
                     field["type"],
                     named_schemas,
                     readers_field["type"],
                     options,
                 )
-                del readers_field_dict[readers_field_name]
             else:
                 skip_data(decoder, field["type"], named_schemas)
 
         # fill in default values
-        for f_name, field in readers_field_dict.items():
+        for field in reader_schema["fields"]:
+            if field["name"] in record:
+                continue
             if "default" in field:
                 record[field["name"]] = _read_default_value(
                     field["type"], field["default"], named_schemas

@@ -1,4 +1,5 @@
-from io import BytesIO
+import itertools
+from io import BytesIO, StringIO
 import fastavro
 
 import pytest
@@ -12,6 +13,14 @@ def roundtrip(schema, records, new_schema, **reader_options):
     reader = fastavro.reader(new_file, new_schema, **reader_options)
     new_records = list(reader)
     return new_records
+
+
+def json_roundtrip(schema, records, new_schema):
+    new_file = StringIO()
+    fastavro.json_writer(new_file, schema, records)
+    new_file.seek(0)
+
+    return list(fastavro.json_reader(new_file, schema, new_schema))
 
 
 def test_aliases_not_present():
@@ -95,6 +104,134 @@ def test_aliases_with_default_value_and_field_added():
 
     new_records = roundtrip(schema, records, new_schema)
     assert new_records == [{"newtest": 1, "test2": 100}]
+
+
+@pytest.mark.parametrize("read", [roundtrip, json_roundtrip])
+@pytest.mark.parametrize("writer_fields", [["old", "new"], ["new", "old"]])
+def test_field_name_wins_over_alias(writer_fields, read):
+    """The writer has both the reader's field and the field it is an alias of"""
+    schema = {
+        "type": "record",
+        "name": "test_field_name_wins_over_alias",
+        "fields": [{"name": name, "type": "string"} for name in writer_fields],
+    }
+
+    new_schema = {
+        "type": "record",
+        "name": "test_field_name_wins_over_alias",
+        "fields": [{"name": "new", "type": "string", "aliases": ["old"]}],
+    }
+
+    records = [{"old": "old value", "new": "new value"}]
+
+    assert read(schema, records, new_schema) == [{"new": "new value"}]
+
+
+def test_field_name_wins_over_alias_of_another_type():
+    schema = {
+        "type": "record",
+        "name": "test_field_name_wins_over_alias_of_another_type",
+        "fields": [
+            {"name": "old", "type": "int"},
+            {"name": "new", "type": "string"},
+        ],
+    }
+
+    new_schema = {
+        "type": "record",
+        "name": "test_field_name_wins_over_alias_of_another_type",
+        "fields": [{"name": "new", "type": "string", "aliases": ["old"]}],
+    }
+
+    records = [{"old": 1, "new": "new value"}]
+
+    assert roundtrip(schema, records, new_schema) == [{"new": "new value"}]
+
+
+@pytest.mark.parametrize("names", [["old", "new"], ["new", "old"]])
+def test_field_name_wins_when_only_the_alias_fits(names):
+    types = {"old": "int", "new": "string"}
+    schema = {
+        "type": "record",
+        "name": "test_field_name_wins_when_only_the_alias_fits",
+        "fields": [{"name": name, "type": types[name]} for name in names],
+    }
+
+    new_schema = {
+        "type": "record",
+        "name": "test_field_name_wins_when_only_the_alias_fits",
+        "fields": [{"name": "new", "type": "int", "aliases": ["old"]}],
+    }
+
+    with pytest.raises(fastavro.read.SchemaResolutionError):
+        roundtrip(schema, [{"old": 1, "new": "new value"}], new_schema)
+
+
+@pytest.mark.parametrize("read", [roundtrip, json_roundtrip])
+@pytest.mark.parametrize("writer_fields", [["b", "c"], ["c", "b"]])
+def test_field_name_that_was_reused(writer_fields, read):
+    """c was renamed to d, then b was renamed to c"""
+    schema = {
+        "type": "record",
+        "name": "test_field_name_that_was_reused",
+        "fields": [{"name": name, "type": "int"} for name in writer_fields],
+    }
+
+    new_schema = {
+        "type": "record",
+        "name": "test_field_name_that_was_reused",
+        "fields": [
+            {"name": "c", "type": "int", "aliases": ["b"]},
+            {"name": "d", "type": "int", "aliases": ["c"]},
+        ],
+    }
+
+    records = [{"b": 1, "c": 2}]
+
+    assert read(schema, records, new_schema) == [{"c": 1, "d": 2}]
+
+
+@pytest.mark.parametrize("writer_fields", list(itertools.permutations("bcd")))
+def test_field_names_win_over_chained_aliases(writer_fields):
+    """The writer has every reader field and also the old names"""
+    schema = {
+        "type": "record",
+        "name": "test_field_names_win_over_chained_aliases",
+        "fields": [{"name": name, "type": "int"} for name in writer_fields],
+    }
+
+    new_schema = {
+        "type": "record",
+        "name": "test_field_names_win_over_chained_aliases",
+        "fields": [
+            {"name": "c", "type": "int", "aliases": ["b"]},
+            {"name": "d", "type": "int", "aliases": ["c"]},
+        ],
+    }
+
+    records = [{"b": 1, "c": 2, "d": 3}]
+
+    assert roundtrip(schema, records, new_schema) == [{"c": 2, "d": 3}]
+
+
+@pytest.mark.parametrize("writer_fields", [["a", "b"], ["b", "a"]])
+def test_first_alias_wins(writer_fields):
+    """The writer has two old names of the same field"""
+    schema = {
+        "type": "record",
+        "name": "test_first_alias_wins",
+        "fields": [{"name": name, "type": "int"} for name in writer_fields],
+    }
+
+    new_schema = {
+        "type": "record",
+        "name": "test_first_alias_wins",
+        "fields": [{"name": "c", "type": "int", "aliases": ["b", "a"]}],
+    }
+
+    records = [{"a": 1, "b": 2}]
+
+    assert roundtrip(schema, records, new_schema) == [{"c": 2}]
 
 
 def test_record_name_alias():
@@ -372,3 +509,70 @@ def test_re_encode_union_with_alias(reader_options):
         }
     ]
     assert output_records == expected_records
+
+
+@pytest.mark.parametrize("step", [1, -1])
+def test_long_chain_of_reused_names(step):
+    """Every field was renamed to the old name of the next one"""
+    count = 2000
+    schema = {
+        "type": "record",
+        "name": "test_long_chain_of_reused_names",
+        "fields": [{"name": f"f{i}", "type": "int"} for i in range(count)][::step],
+    }
+
+    new_schema = {
+        "type": "record",
+        "name": "test_long_chain_of_reused_names",
+        "fields": [
+            {"name": f"f{i + 1}", "type": "int", "aliases": [f"f{i}"]}
+            for i in range(count)
+        ],
+    }
+
+    records = [{f"f{i}": i for i in range(count)}]
+
+    assert roundtrip(schema, records, new_schema) == [
+        {f"f{i + 1}": i for i in range(count)}
+    ]
+
+
+@pytest.mark.parametrize("names", [("a", "b"), ("b", "a")])
+def test_shared_alias(names):
+    schema = {
+        "type": "record",
+        "name": "test_shared_alias",
+        "fields": [{"name": name, "type": "int"} for name in names],
+    }
+    new_schema = {
+        "type": "record",
+        "name": "test_shared_alias",
+        "fields": [
+            {"name": "y", "type": "int", "aliases": ["a"]},
+            {"name": "x", "type": "int", "aliases": ["a", "b"]},
+        ],
+    }
+
+    assert roundtrip(schema, [{"a": 1, "b": 2}], new_schema) == [{"y": 1, "x": 2}]
+
+
+@pytest.mark.parametrize("names", [("a", "b"), ("b", "a")])
+def test_reused_name_does_not_take_the_value_of_another_field(names):
+    schema = {
+        "type": "record",
+        "name": "test_reused_name_does_not_take_the_value_of_another_field",
+        "fields": [{"name": name, "type": "int"} for name in names],
+    }
+    new_schema = {
+        "type": "record",
+        "name": "test_reused_name_does_not_take_the_value_of_another_field",
+        "fields": [
+            {"name": "b", "type": "int", "aliases": ["a"]},
+            {"name": "c", "type": "int", "aliases": ["a"]},
+            {"name": "d", "type": "int", "aliases": ["b"], "default": -1},
+        ],
+    }
+
+    assert roundtrip(schema, [{"a": 1, "b": 2}], new_schema) == [
+        {"b": 2, "c": 1, "d": -1}
+    ]
