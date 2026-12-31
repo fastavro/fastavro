@@ -181,3 +181,47 @@ def test_generate_logical_types(schema):
             schemaless_reader(bio, schema)
         except Exception as e:
             raise RuntimeError(f"Failed for generated record: {record}") from e
+
+
+@pytest.mark.parametrize("precision, scale", [(1, 0), (4, 2), (18, 18), (38, 9)])
+@pytest.mark.parametrize("fixed", [False, True])
+def test_generated_decimals_fit_the_schema(precision, scale, fixed):
+    schema = {
+        "type": "bytes",
+        "logicalType": "decimal",
+        "precision": precision,
+        "scale": scale,
+    }
+    if fixed:
+        schema.update({"type": "fixed", "name": "fixed_decimal", "size": 16})
+
+    for data in generate_many(schema, 100):
+        bio = BytesIO()
+        schemaless_writer(bio, schema, data)
+        bio.seek(0)
+        value = schemaless_reader(bio, schema, None)
+
+        assert value.as_tuple().exponent == -scale
+        assert abs(value.scaleb(scale)) < 10**precision
+        # The value that was read can be written again
+        bio = BytesIO()
+        schemaless_writer(bio, schema, value)
+
+
+def test_generated_durations_can_be_read():
+    schema = {
+        "type": "fixed",
+        "name": "duration",
+        "size": 12,
+        "logicalType": "duration",
+    }
+
+    for data in generate_many(schema, 100):
+        bio = BytesIO()
+        schemaless_writer(bio, schema, data)
+        bio.seek(0)
+        value = schemaless_reader(bio, schema, None)
+
+        bio2 = BytesIO()
+        schemaless_writer(bio2, schema, value)
+        assert bio2.getvalue() == bio.getvalue()
