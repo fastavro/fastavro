@@ -298,6 +298,21 @@ def test_bytes_decimal(input_data, expected_binary):
     assert input_data == output_data
 
 
+def test_decimal_read_isolates_precision():
+    read_decimal = fastavro.read.LOGICAL_READERS["bytes-decimal"]
+
+    class Scale(int):
+        def __neg__(self):
+            # Interleave a second read just before the first value is scaled.
+            # This reproduces a thread switch without relying on its timing.
+            read_decimal(b"\x01", {"precision": 2})
+            return super().__neg__()
+
+    schema = {"precision": 5, "scale": Scale(2)}
+    data = (12345).to_bytes(2, "big")
+    assert read_decimal(data, schema) == Decimal("123.45")
+
+
 def test_bytes_decimal_scale():
     data1 = Decimal("123.456678")  # does not fit scale
     with pytest.raises(ValueError):

@@ -17,7 +17,6 @@ from .const import (
     DAYS_PER_MONTH
 )
 
-decimal_context = Context()
 epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
 epoch_naive = datetime(1970, 1, 1)
 
@@ -60,10 +59,8 @@ cpdef read_decimal(data, writer_schema=None, reader_schema=None):
 
     unscaled_datum = int.from_bytes(data, byteorder="big", signed=True)
 
-    decimal_context.prec = precision
-    return decimal_context.create_decimal(unscaled_datum).scaleb(
-        -scale, decimal_context
-    )
+    # Concurrent reads can have different schema precisions.
+    return Context(precision).scaleb(unscaled_datum, -scale)
 
 
 cpdef read_time_millis(data, writer_schema=None, reader_schema=None):
