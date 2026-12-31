@@ -11,9 +11,9 @@ encoding = stdout.encoding or "UTF-8"
 
 class CleanJSONEncoder(json.JSONEncoder):
     def default(self, obj):
-        if isinstance(obj, (datetime.date, datetime.datetime)):
+        if isinstance(obj, (datetime.date, datetime.datetime, datetime.time)):
             return obj.isoformat()
-        elif isinstance(obj, (Decimal, UUID)):
+        elif isinstance(obj, (Decimal, UUID, datetime.timedelta)):
             return str(obj)
         elif isinstance(obj, bytes):
             return obj.decode("iso-8859-1")

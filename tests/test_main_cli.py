@@ -1,10 +1,13 @@
 # Some basic unit and integration tests for the 'fastavro' CLI
 #
 # std imports
+import datetime
 import os
 import sys
 import json
 import subprocess
+
+import fastavro
 
 data_dir = os.path.join(os.path.abspath(os.path.dirname(__file__)), "avro-files")
 
@@ -27,6 +30,45 @@ def test_cli_record_output():
 
     # verify
     assert data == expected_data
+
+
+def test_cli_logical_type_output(tmp_path):
+    schema = {
+        "type": "record",
+        "name": "Shift",
+        "fields": [
+            {"name": "day", "type": {"type": "int", "logicalType": "date"}},
+            {"name": "start", "type": {"type": "int", "logicalType": "time-millis"}},
+            {"name": "end", "type": {"type": "long", "logicalType": "time-micros"}},
+            {
+                "name": "length",
+                "type": {
+                    "type": "fixed",
+                    "name": "Length",
+                    "size": 12,
+                    "logicalType": "duration",
+                },
+            },
+        ],
+    }
+    record = {
+        "day": datetime.date(2024, 2, 29),
+        "start": datetime.time(8, 30),
+        "end": datetime.time(17, 0, 0, 250),
+        "length": datetime.timedelta(hours=8, minutes=30),
+    }
+    path = tmp_path / "shift.avro"
+    with open(path, "wb") as fo:
+        fastavro.writer(fo, schema, [record])
+
+    result = subprocess.check_output([sys.executable, "-m", "fastavro", str(path)])
+
+    assert json.loads(result) == {
+        "day": "2024-02-29",
+        "start": "08:30:00",
+        "end": "17:00:00.000250",
+        "length": "8:30:00",
+    }
 
 
 def test_cli_stream_input():
