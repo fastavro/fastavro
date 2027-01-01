@@ -355,18 +355,66 @@ def _maybe_float(value: Any) -> Any:
 
 
 def _default_matches_schema(default: Any, schema: Schema) -> bool:
-    # TODO: Consider using the validate functions here
-    if (
-        (schema == "null" and default is not None)
-        or (schema == "boolean" and not isinstance(default, bool))
-        or (schema == "string" and not isinstance(default, str))
-        or (schema == "bytes" and not isinstance(default, str))
-        or (schema == "double" and not isinstance(_maybe_float(default), float))
-        or (schema == "float" and not isinstance(_maybe_float(default), float))
-        or (schema == "int" and not isinstance(default, int))
-        or (schema == "long" and not isinstance(default, int))
-    ):
-        return False
+    if isinstance(schema, list):
+        return any(_default_matches_schema(default, branch) for branch in schema)
+    if isinstance(schema, dict):
+        schema_type = schema.get("type")
+        if isinstance(schema_type, (dict, list)):
+            return _default_matches_schema(default, schema_type)
+        if schema_type == "array":
+            return isinstance(default, list) and all(
+                _default_matches_schema(item, schema["items"]) for item in default
+            )
+        if schema_type == "map":
+            return isinstance(default, dict) and all(
+                isinstance(key, str)
+                and _default_matches_schema(value, schema["values"])
+                for key, value in default.items()
+            )
+        if schema_type == "enum":
+            return default in schema.get("symbols", [])
+        if schema_type == "fixed":
+            return (
+                isinstance(default, str)
+                and len(default) == schema.get("size")
+                and all(ord(char) <= 255 for char in default)
+            )
+        if schema_type in ("record", "error"):
+            if not isinstance(default, dict):
+                return False
+            fields = schema.get("fields", [])
+            if not set(default) <= {field["name"] for field in fields}:
+                return False
+            return all(
+                _default_matches_schema(default[field["name"]], field["type"])
+                if field["name"] in default
+                else "default" in field
+                for field in fields
+            )
+        schema = schema_type
+    if schema == "null":
+        return default is None
+    if schema == "boolean":
+        return isinstance(default, bool)
+    if schema == "string":
+        return isinstance(default, str)
+    if schema == "bytes":
+        return isinstance(default, str) and all(ord(char) <= 255 for char in default)
+    if schema in ("double", "float"):
+        return isinstance(_maybe_float(default), float)
+    if schema == "int":
+        return (
+            isinstance(default, int)
+            and not isinstance(default, bool)
+            and -(2**31) <= default < 2**31
+        )
+    if schema == "long":
+        return (
+            isinstance(default, int)
+            and not isinstance(default, bool)
+            and -(2**63) <= default < 2**63
+        )
+    # A named type reference cannot be resolved here.
     return True
 
 
@@ -498,7 +546,9 @@ def _parse_schema(
                 ignore_default_error,
                 location + "[]",
             )
-            if default is not NO_DEFAULT and not isinstance(default, list):
+            if default is not NO_DEFAULT and not _default_matches_schema(
+                default, schema
+            ):
                 _raise_default_value_error(default, schema_type, ignore_default_error)
 
         elif schema_type == "map":
@@ -513,7 +563,9 @@ def _parse_schema(
                 ignore_default_error,
                 location + "{}",
             )
-            if default is not NO_DEFAULT and not isinstance(default, dict):
+            if default is not NO_DEFAULT and not _default_matches_schema(
+                default, schema
+            ):
                 _raise_default_value_error(default, schema_type, ignore_default_error)
 
         elif schema_type == "enum":
@@ -524,7 +576,9 @@ def _parse_schema(
 
             _validate_enum_symbols(schema)
 
-            if default is not NO_DEFAULT and not isinstance(default, str):
+            if default is not NO_DEFAULT and not _default_matches_schema(
+                default, schema
+            ):
                 _raise_default_value_error(default, schema_type, ignore_default_error)
 
             named_schemas[fullname] = parsed_schema
@@ -538,7 +592,9 @@ def _parse_schema(
                 raise SchemaParseException(f"redefined named type: {fullname}")
             names.add(fullname)
 
-            if default is not NO_DEFAULT and not isinstance(default, str):
+            if default is not NO_DEFAULT and not _default_matches_schema(
+                default, schema
+            ):
                 _raise_default_value_error(default, schema_type, ignore_default_error)
 
             named_schemas[fullname] = parsed_schema
@@ -553,7 +609,9 @@ def _parse_schema(
                 raise SchemaParseException(f"redefined named type: {fullname}")
             names.add(fullname)
 
-            if default is not NO_DEFAULT and not isinstance(default, dict):
+            if default is not NO_DEFAULT and not _default_matches_schema(
+                default, schema
+            ):
                 _raise_default_value_error(default, schema_type, ignore_default_error)
 
             named_schemas[fullname] = parsed_schema
