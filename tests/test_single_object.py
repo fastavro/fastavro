@@ -162,6 +162,28 @@ def test_fixed_types_with_explicit_empty_and_inherited_namespaces(in_array):
     assert single_object_reader(stream, {schema_fingerprint(schema): schema}) == datum
 
 
+def test_type_defined_in_map_values():
+    schema = {
+        "type": "record",
+        "name": "Lookup",
+        "fields": [
+            {
+                "name": "entries",
+                "type": {
+                    "type": "map",
+                    "values": {"type": "fixed", "name": "Code", "size": 1},
+                },
+            },
+            {"name": "default", "type": "Code"},
+        ],
+    }
+    record = {"entries": {"a": b"x"}, "default": b"y"}
+    stream = BytesIO()
+    single_object_writer(stream, schema, record)
+    stream.seek(0)
+    assert single_object_reader(stream, {schema_fingerprint(schema): schema}) == record
+
+
 def test_strict_writer():
     with pytest.raises(ValueError, match="extra"):
         single_object_writer(BytesIO(), SCHEMA, {**RECORD, "extra": 42}, strict=True)
