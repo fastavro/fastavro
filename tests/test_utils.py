@@ -143,6 +143,94 @@ def test_enum_symbols_get_anonymized():
     assert anonymous_schema["symbols"] != schema["symbols"]
 
 
+def test_anonymize_keeps_logical_types():
+    schema = {
+        "type": "record",
+        "name": "Payment",
+        "fields": [
+            {
+                "name": "amount",
+                "type": {
+                    "type": "bytes",
+                    "logicalType": "decimal",
+                    "precision": 6,
+                    "scale": 2,
+                },
+            },
+            {
+                "name": "paid_at",
+                "type": [
+                    "null",
+                    {"type": "long", "logicalType": "timestamp-millis"},
+                ],
+            },
+            {"name": "card", "type": {"type": "string", "logicalType": "acme-card"}},
+        ],
+    }
+
+    amount, paid_at, card = anonymize_schema(schema)["fields"]
+
+    assert amount["type"] == schema["fields"][0]["type"]
+    assert paid_at["type"] == schema["fields"][1]["type"]
+    # The name of a custom logical type could tell where the schema is from
+    assert card["type"] == {"type": "string"}
+
+
+def test_anonymize_enum_defaults():
+    schema = {
+        "type": "record",
+        "name": "Order",
+        "fields": [
+            {
+                "name": "status",
+                "type": {
+                    "type": "enum",
+                    "name": "Status",
+                    "symbols": ["NEW", "SENT"],
+                    "default": "NEW",
+                },
+                "default": "SENT",
+            },
+            {"name": "maybe", "type": ["null", "Status"], "default": None},
+            {"name": "previous", "type": ["Status", "null"], "default": "NEW"},
+            {"name": "note", "type": ["Status", "string"], "default": "a note"},
+            {
+                "name": "history",
+                "type": {"type": "array", "items": "Status"},
+                "default": ["NEW", "SENT"],
+            },
+            {
+                "name": "parts",
+                "type": {"type": "map", "values": "Status"},
+                "default": {"a": "SENT"},
+            },
+            {
+                "name": "refund",
+                "type": {
+                    "type": "record",
+                    "name": "Refund",
+                    "fields": [
+                        {"name": "status", "type": "Status"},
+                        {"name": "count", "type": "int", "default": 0},
+                    ],
+                },
+                "default": {"status": "SENT"},
+            },
+        ],
+    }
+    anonymous_schema = anonymize_schema(schema)
+
+    bio1 = BytesIO()
+    schemaless_writer(bio1, schema, {})
+
+    bio2 = BytesIO()
+    schemaless_writer(bio2, anonymous_schema, {})
+
+    assert bio1.getvalue() == bio2.getvalue()
+    enum = anonymous_schema["fields"][0]["type"]
+    assert enum["default"] == enum["symbols"][0]
+
+
 @pytest.mark.parametrize(
     "schema",
     [
