@@ -2,6 +2,7 @@ import datetime
 import uuid
 from hashlib import md5
 import random
+import struct
 from string import ascii_letters
 from typing import Any, Iterator, Dict, List, cast
 
@@ -10,6 +11,7 @@ from .const import (
     INT_MAX_VALUE,
     LONG_MIN_VALUE,
     LONG_MAX_VALUE,
+    DAYS_PER_MONTH,
     DAYS_SHIFT,
     MLS_PER_HOUR,
     MCS_PER_HOUR,
@@ -22,6 +24,23 @@ from ._schema_common import PRIMITIVES
 MAX_TIMESTAMP_MILLIS = 2**45
 # high timestamp in the year 3111
 MAX_TIMESTAMP_MICROS = 2**55
+
+
+def _gen_decimal(schema: Dict[str, Any]) -> bytes:
+    limit = 10 ** schema["precision"] - 1
+    unscaled = random.randint(-limit, limit)
+    if schema["type"] == "fixed":
+        size = schema["size"]
+    else:
+        size = (unscaled.bit_length() + 8) // 8
+    return unscaled.to_bytes(size, byteorder="big", signed=True)
+
+
+def _gen_duration() -> bytes:
+    months = random.randint(0, 1200)
+    days = random.randint(0, DAYS_PER_MONTH - 1)
+    milliseconds = random.randint(0, MLS_PER_HOUR * 24 - 1)
+    return struct.pack("<III", months, days, milliseconds)
 
 
 def _md5(string: str) -> str:
@@ -73,11 +92,17 @@ def gen_data(schema: Schema, named_schemas: NamedSchemas) -> Any:
     elif record_type == "boolean":
         return bool(random.randint(0, 1))
     elif record_type == "bytes":
+        if logical_type == "bytes-decimal":
+            return _gen_decimal(cast(Dict[str, Any], schema))
         return random.randbytes(10)
     elif record_type == "fixed":
         fixed_schema = cast(Dict[str, Any], schema)
         if logical_type == "fixed-uuid":
             return uuid.uuid4().bytes
+        if logical_type == "fixed-decimal":
+            return _gen_decimal(fixed_schema)
+        if logical_type == "fixed-duration" and fixed_schema["size"] == 12:
+            return _gen_duration()
         return random.randbytes(fixed_schema["size"])
     elif record_type == "enum":
         enum_schema = cast(Dict[str, Any], schema)
