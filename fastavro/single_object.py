@@ -47,10 +47,10 @@ def single_object_writer(
     or a BytesIO instance.
     The marker and writer schema fingerprint precede the binary record.
     The schema must define each named type before it is referenced.
-    An undefined reference raises :class:`~fastavro.schema.UnknownType`.
+    An undefined reference raises ``UnknownType``.
     Encoding the record must succeed before anything is written to fo.
     The keyword options have the same meaning as for
-    :func:`~fastavro.write.schemaless_writer`.
+    :meth:`~fastavro._write_py.schemaless_writer`.
     """
     parsed_schema = parse_schema(schema)
     _check_named_references(parsed_schema, set())
@@ -90,7 +90,7 @@ def single_object_reader(
     writer_schemas maps CRC-64-AVRO fingerprint strings to writer schemas.
     Compute each key from the corresponding self-contained writer schema.
     reader_schema and the remaining options have the same meaning as for
-    :func:`~fastavro.read.schemaless_reader`.
+    :meth:`~fastavro._read_py.schemaless_reader`.
 
     Raises EOFError for an incomplete header and ValueError for an invalid
     marker or an unknown fingerprint.

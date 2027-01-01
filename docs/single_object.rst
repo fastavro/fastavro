@@ -9,7 +9,7 @@ Both functions require ``fo`` to be a blocking, buffered binary stream, such as 
 opened in ``"rb"`` or ``"wb"`` mode or a ``BytesIO`` instance.
 
 The writer schema must define each named type before it is referenced, or the
-writer raises :class:`~fastavro.schema.UnknownType` before writing. Compute
+writer raises ``UnknownType`` before writing. Compute
 each key in ``writer_schemas`` from the corresponding self-contained writer schema.
 
 This example reads records written with two versions of a schema. The reader
