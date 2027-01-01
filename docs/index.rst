@@ -25,6 +25,7 @@ Supported Features
 * File Reader (iterating via records or blocks)
 * Schemaless Writer
 * Schemaless Reader
+* Single object encoding
 * JSON Writer
 * JSON Reader
 * Codecs (Snappy, Deflate, Zstandard, Bzip2, LZ4, XZ)
@@ -88,6 +89,7 @@ fastavro
 
    reader
    writer
+   single_object
    json_reader
    json_writer
    schema

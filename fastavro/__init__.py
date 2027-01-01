@@ -47,15 +47,18 @@ __version__ = "%s.%s.%s" % __version_info__
 import fastavro.read
 import fastavro.write
 import fastavro.schema
+import fastavro.single_object
 import fastavro.validation
 
 reader = fastavro.read.reader
 json_reader = fastavro.json_read.json_reader
 block_reader = fastavro.read.block_reader
 schemaless_reader = fastavro.read.schemaless_reader
+single_object_reader = fastavro.single_object.single_object_reader
 writer = fastavro.write.writer
 json_writer = fastavro.json_write.json_writer
 schemaless_writer = fastavro.write.schemaless_writer
+single_object_writer = fastavro.single_object.single_object_writer
 is_avro = fastavro.read.is_avro
 validate = fastavro.validation.validate
 parse_schema = fastavro.schema.parse_schema
