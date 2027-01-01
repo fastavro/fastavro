@@ -63,20 +63,27 @@ class SchemaParseException(Exception):
     pass
 
 
-def rabin_fingerprint(data):
-    empty_64 = 0xC15D213AA4D7A795
+_EMPTY_64 = 0xC15D213AA4D7A795
 
+
+def _make_rabin_table():
     fp_table = []
     for i in range(256):
         fp = i
         for j in range(8):
             mask = -(fp & 1)
-            fp = (fp >> 1) ^ (empty_64 & mask)
+            fp = (fp >> 1) ^ (_EMPTY_64 & mask)
         fp_table.append(fp)
+    return tuple(fp_table)
 
-    result = empty_64
+
+_RABIN_TABLE = _make_rabin_table()
+
+
+def rabin_fingerprint(data):
+    result = _EMPTY_64
     for byte in data:
-        result = (result >> 8) ^ fp_table[(result ^ byte) & 0xFF]
+        result = (result >> 8) ^ _RABIN_TABLE[(result ^ byte) & 0xFF]
 
     # Although not mentioned in the Avro specification, the Java
     # implementation gives fingerprint bytes in little-endian order
