@@ -1488,6 +1488,55 @@ def test_special_case_defaults(schema_module, field_type, default_value):
     schema_module.parse_schema(schema)
 
 
+@both_implementations
+@pytest.mark.parametrize(
+    "field_type,default_value",
+    (
+        ("int", True),
+        ("int", 2**31),
+        ("long", 2**63),
+        ("bytes", "€"),
+        ({"type": "array", "items": "int"}, [1, "x"]),
+        ({"type": "map", "values": "int"}, {"a": "x"}),
+        ({"type": "enum", "name": "E", "symbols": ["A"]}, "B"),
+        ({"type": "fixed", "name": "F", "size": 3}, "ab"),
+        (
+            {
+                "type": "record",
+                "name": "Inner",
+                "fields": [{"name": "x", "type": "int"}],
+            },
+            {"x": "bad"},
+        ),
+        (
+            {
+                "type": "record",
+                "name": "Inner",
+                "fields": [{"name": "x", "type": "int"}],
+            },
+            {},
+        ),
+    ),
+)
+def test_default_value_must_match_nested_schema(
+    schema_module, field_type, default_value
+):
+    schema = {
+        "type": "record",
+        "name": "test_default_value_must_match_nested_schema",
+        "fields": [
+            {
+                "name": "field",
+                "type": field_type,
+                "default": default_value,
+            }
+        ],
+    }
+
+    with pytest.raises(SchemaParseException, match="must match"):
+        schema_module.parse_schema(schema)
+
+
 def test_namespace_respected():
     """https://github.com/fastavro/fastavro/issues/690"""
     schema = {
